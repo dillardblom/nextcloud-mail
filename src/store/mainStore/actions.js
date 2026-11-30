@@ -2217,6 +2217,9 @@ export default function mainStoreActions() {
 			this.normalizeTags(envelope)
 			Vue.set(existing, 'flags', envelope.flags)
 			Vue.set(existing, 'tags', envelope.tags)
+			if ((envelope.threadSize ?? null) !== null) {
+				Vue.set(existing, 'threadSize', envelope.threadSize)
+			}
 		},
 		flagEnvelopeMutation({
 			envelope,
