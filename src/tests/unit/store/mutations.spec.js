@@ -1363,6 +1363,24 @@ describe('Pinia store mutations', () => {
 		})
 	})
 
+	it('takes the thread size of an updated envelope', () => {
+		const envelope = { databaseId: 123, flags: { seen: true }, tags: [], threadSize: 2 }
+		store.$patch({ envelopes: { 123: envelope } })
+
+		store.updateEnvelopeMutation({ envelope: { ...envelope, tags: {}, threadSize: 3 } })
+
+		expect(store.envelopes[123].threadSize).toBe(3)
+	})
+
+	it('keeps the thread size when an updated envelope has none', () => {
+		const envelope = { databaseId: 123, flags: { seen: true }, tags: [], threadSize: 2 }
+		store.$patch({ envelopes: { 123: envelope } })
+
+		store.updateEnvelopeMutation({ envelope: { ...envelope, tags: {}, threadSize: null } })
+
+		expect(store.envelopes[123].threadSize).toBe(2)
+	})
+
 	it('removes a tag from an envelope', () => {
 		const tag = {
 			id: 1,
