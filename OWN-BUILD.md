@@ -59,6 +59,7 @@ The last column refers to the item in our own wish list.
 | Actions menu of an account named for screen readers, as in PR #13736 | `feat/fold-accounts` | PR #13736, merged | 1 |
 | "Show priority inbox" switch in Appearance: when off, the priority inbox is not in the navigation and the app opens the unified inbox (issue #7630) | `feat/hide-priority-inbox` (against `main`), 5.13 port `feat/hide-priority-inbox-5.13` | PR #14334, open | 6 |
 | "Use AI features" switch in Assistance features: when off, no summaries, smart replies, translation, event suggestions or follow-up reminders, and the backend sends none of the user's messages to the assistant; the follow-up switch is now also enforced in the backend (issue #12550) | `feat/user-ai-toggle` (against `main`), 5.13 port `feat/user-ai-toggle-5.13` | PR #14335, open; also blocks the translation offer and an open translation dialog, and for a delegated mailbox the owner's choice counts | – |
+| Search in all folders of the account (chip "All folders" and a checkbox in the search dialog, issue #8966); a hit from another folder shows the folder name, a hit in junk a red "Junk" label. Only folders opened at least once are searched; turn on "Sync in background" for Junk to find recent junk | `feat/search-all-mailboxes` | not submitted (#8966: "not planned") | 26 |
 
 ## Settings
 
@@ -176,6 +177,7 @@ builds; "main" means against upstream `main`, for a pull request.
 | `fix/no-empty-file-after-blocked-save` | 5.12 | yes | |
 | `feat/prefetch-attachments` | 5.12 | yes | on top of `feat/open-attachment-in-office` |
 | `feat/attachment-virus-scan` | 5.12 | yes | on top of `feat/prefetch-attachments`; issue #14091 |
+| `feat/search-all-mailboxes` | 5.13 | yes | on top of `branch-5-13` |
 
 Not in the list: `backup/*` (local states before a squash or rewrite) and
 `upstream-pr-13206` / `v5.12.2-db-pr13206` (someone else's pull request #13206, tried in a build).
