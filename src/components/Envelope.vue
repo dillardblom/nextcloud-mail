@@ -530,6 +530,16 @@
 		</template>
 		<template #tags>
 			<div
+				v-if="otherMailbox"
+				class="tag-group mailbox-tag"
+				:class="{ 'mailbox-tag--junk': inJunk }"
+				:title="inJunk ? t('mail', 'This message is in the junk folder') : undefined">
+				<div class="tag-group__bg" />
+				<span class="tag-group__label">
+					{{ inJunk ? t('mail', 'Junk') : otherMailbox.displayName }}
+				</span>
+			</div>
+			<div
 				v-for="tag in tags"
 				:key="tag.id"
 				class="tag-group">
@@ -644,6 +654,7 @@ import useMainStore from '../store/mainStore.js'
 import { mailboxHasRights } from '../util/acl.js'
 import { pickFolder } from '../util/filePicker.js'
 import { flatRelativeDatetime, groupedRelativeDatetime, messageDateTime } from '../util/relativeDatetime.js'
+import { isJunkMailbox } from '../util/searchAllMailboxes.js'
 import { tagTextColor, translateTagDisplayName } from '../util/tag.js'
 import { hiddenTags } from './tags.js'
 
@@ -747,6 +758,11 @@ export default {
 			type: Boolean,
 			default: false,
 		},
+
+		showMailbox: {
+			type: Boolean,
+			default: false,
+		},
 	},
 
 	data() {
@@ -816,6 +832,25 @@ export default {
 			return this.mainStore.getAccount(accountId)
 		},
 
+		otherMailbox() {
+			if (!this.showMailbox || this.data.mailboxId === this.mailbox.databaseId) {
+				return undefined
+			}
+			const mailbox = this.mainStore.getMailbox(this.data.mailboxId)
+			if (!mailbox || (this.mailbox.isUnified && mailbox.specialRole === this.mailbox.specialRole)) {
+				return undefined
+			}
+			return mailbox
+		},
+
+		envelopeMailbox() {
+			return (this.showMailbox && this.mainStore.getMailbox(this.data.mailboxId)) || this.mailbox
+		},
+
+		inJunk() {
+			return this.otherMailbox !== undefined && isJunkMailbox(this.otherMailbox, this.account)
+		},
+
 		link() {
 			if (this.draft) {
 				return undefined
@@ -850,7 +885,7 @@ export default {
 
 		addresses() {
 			// Show recipients' label/address in a sent mailbox
-			if (this.mailbox.specialRole === 'sent' || this.account.sentMailboxId === this.mailbox.databaseId) {
+			if (this.envelopeMailbox.specialRole === 'sent' || this.account.sentMailboxId === this.envelopeMailbox.databaseId) {
 				const recipients = [this.data.to, this.data.cc].flat().map(function(recipient) {
 					return recipient.label ? recipient.label : recipient.email
 				})
@@ -862,7 +897,7 @@ export default {
 
 		avatarEmail() {
 			// Show first recipients' avatar in a sent mailbox (or undefined when sent to Bcc only)
-			if (this.mailbox.specialRole === 'sent') {
+			if (this.envelopeMailbox.specialRole === 'sent') {
 				const recipients = [this.data.to, this.data.cc].flat().map(function(recipient) {
 					return recipient.email
 				})
@@ -883,7 +918,7 @@ export default {
 
 		disableArchiveButton() {
 			return this.account.archiveMailboxId !== null
-				&& this.account.archiveMailboxId === this.mailbox.databaseId
+				&& this.account.archiveMailboxId === this.envelopeMailbox.databaseId
 		},
 
 		showFavoriteIconVariant() {
@@ -941,7 +976,7 @@ export default {
 		},
 
 		isDraggable() {
-			return mailboxHasRights(this.mailbox, 'te')
+			return mailboxHasRights(this.envelopeMailbox, 'te')
 		},
 
 		/**
@@ -979,12 +1014,12 @@ export default {
 		},
 
 		hasSeenAcl() {
-			return mailboxHasRights(this.mailbox, 's')
+			return mailboxHasRights(this.envelopeMailbox, 's')
 		},
 
 		hasArchiveAcl() {
 			const hasDeleteSourceAcl = () => {
-				return mailboxHasRights(this.mailbox, 'te')
+				return mailboxHasRights(this.envelopeMailbox, 'te')
 			}
 			const hasCreateDestinationAcl = () => {
 				return mailboxHasRights(this.archiveMailbox, 'i')
@@ -993,11 +1028,11 @@ export default {
 		},
 
 		hasDeleteAcl() {
-			return mailboxHasRights(this.mailbox, 'te')
+			return mailboxHasRights(this.envelopeMailbox, 'te')
 		},
 
 		hasWriteAcl() {
-			return mailboxHasRights(this.mailbox, 'w')
+			return mailboxHasRights(this.envelopeMailbox, 'w')
 		},
 
 		archiveMailbox() {
@@ -1009,7 +1044,7 @@ export default {
 		},
 
 		isSnoozedMailbox() {
-			return this.mailbox.databaseId === this.account.snoozeMailboxId
+			return this.envelopeMailbox.databaseId === this.account.snoozeMailboxId
 		},
 
 		reminderOptions() {
@@ -1748,6 +1783,18 @@ export default {
 	top: 0;
 	inset-inline-start: 0;
 	opacity: 15%;
+}
+
+.mailbox-tag .tag-group__bg {
+	background-color: var(--color-text-maxcontrast);
+}
+
+.mailbox-tag--junk .tag-group__bg {
+	background-color: var(--color-error);
+}
+
+.mailbox-tag--junk .tag-group__label {
+	color: var(--color-error-text);
 }
 
 .tag-group {

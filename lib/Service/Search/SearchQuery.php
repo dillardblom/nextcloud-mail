@@ -56,6 +56,8 @@ class SearchQuery {
 
 	private string $match = 'allof';
 
+	private bool $allMailboxes = false;
+
 	/**
 	 * @return int|null
 	 * @psalm-mutation-free
@@ -253,5 +255,13 @@ class SearchQuery {
 	 */
 	public function setMentionsMe(bool $mentionsMe): void {
 		$this->mentionsMe = $mentionsMe;
+	}
+
+	public function getAllMailboxes(): bool {
+		return $this->allMailboxes;
+	}
+
+	public function setAllMailboxes(bool $allMailboxes): void {
+		$this->allMailboxes = $allMailboxes;
 	}
 }

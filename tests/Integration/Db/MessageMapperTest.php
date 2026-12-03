@@ -440,6 +440,44 @@ class MessageMapperTest extends TestCase {
 		self::assertCount(1, $foundNewest);
 	}
 
+	private function insertThreadMessage(int $id, int $mailboxId, int $sentAt, string $threadRootId): void {
+		$qb = $this->db->getQueryBuilder();
+		$qb->insert($this->mapper->getTableName())
+			->values([
+				'id' => $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT),
+				'uid' => $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT),
+				'message_id' => $qb->createNamedParameter('<sort' . $id . '@example.com>'),
+				'mailbox_id' => $qb->createNamedParameter($mailboxId, IQueryBuilder::PARAM_INT),
+				'subject' => $qb->createNamedParameter('TEST'),
+				'sent_at' => $qb->createNamedParameter($sentAt, IQueryBuilder::PARAM_INT),
+				'thread_root_id' => $qb->createNamedParameter($threadRootId),
+			])
+			->executeStatement();
+	}
+
+	public function testSortIdsBySentAtMergesMailboxes(): void {
+		$this->insertThreadMessage(1, 1, 100, 'a');
+		$this->insertThreadMessage(2, 2, 300, 'b');
+		$this->insertThreadMessage(3, 1, 200, 'c');
+
+		self::assertSame([2, 3], $this->mapper->sortIdsBySentAt([1, 2, 3], 'DESC', 2));
+		self::assertSame([1, 3, 2], $this->mapper->sortIdsBySentAt([1, 2, 3], 'ASC', null));
+	}
+
+	public function testSortIdsBySentAtKeepsTheLatestMessageOfAThread(): void {
+		$this->insertThreadMessage(1, 1, 300, 'a');
+		$this->insertThreadMessage(2, 2, 100, 'a');
+		$this->insertThreadMessage(3, 2, 200, 'b');
+
+		self::assertSame([1, 3], $this->mapper->sortIdsBySentAt([1, 2, 3], 'DESC', null, true));
+		self::assertSame([3, 1], $this->mapper->sortIdsBySentAt([1, 2, 3], 'ASC', null, true));
+		self::assertSame([1, 3, 2], $this->mapper->sortIdsBySentAt([1, 2, 3], 'DESC', null));
+	}
+
+	public function testSortIdsBySentAtWithoutIds(): void {
+		self::assertSame([], $this->mapper->sortIdsBySentAt([], 'DESC', 20));
+	}
+
 	public function testFindIdsByQuery(): void {
 		$mailbox = new Mailbox();
 		$mailbox->setId(1);

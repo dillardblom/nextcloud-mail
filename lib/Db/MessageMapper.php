@@ -1037,6 +1037,38 @@ class MessageMapper extends QBMapper {
 	}
 
 	/**
+	 * @param int[] $ids
+	 * @param bool $onePerThread keep only the latest message of each thread, as the threaded list shows
+	 *
+	 * @return int[] the ids ordered by sent date
+	 */
+	public function sortIdsBySentAt(array $ids, string $sortOrder, ?int $limit, bool $onePerThread = false): array {
+		$qb = $this->db->getQueryBuilder();
+		$qb->select(['m.id', 'm.sent_at', 'm.thread_root_id'])
+			->from($this->getTableName(), 'm')
+			->where($qb->expr()->in('m.id', $qb->createParameter(self::PARAM_IDS), IQueryBuilder::PARAM_INT_ARRAY));
+		$messages = [];
+		foreach (array_chunk($ids, self::MAX_IN_PARAMETERS) as $chunk) {
+			$qb->setParameter(self::PARAM_IDS, $chunk, IQueryBuilder::PARAM_INT_ARRAY);
+			array_push($messages, ...$this->findEntities($qb));
+		}
+
+		usort($messages, static fn (Message $a, Message $b) => [$b->getSentAt(), $b->getId()] <=> [$a->getSentAt(), $a->getId()]);
+		if ($onePerThread) {
+			$latest = [];
+			foreach ($messages as $message) {
+				$latest[$message->getThreadRootId() ?? 'message-' . $message->getId()] ??= $message;
+			}
+			$messages = array_values($latest);
+		}
+		if ($sortOrder === IMailSearch::ORDER_OLDEST_FIRST) {
+			$messages = array_reverse($messages);
+		}
+
+		return array_map(static fn (Message $message) => $message->getId(), array_slice($messages, 0, $limit));
+	}
+
+	/**
 	 * Run $select once per chunk of $values, binding each chunk to $parameter.
 	 *
 	 * The order and limit of $select apply per chunk, so the results of several

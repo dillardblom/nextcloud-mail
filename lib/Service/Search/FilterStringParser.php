@@ -106,6 +106,11 @@ class FilterStringParser {
 			case 'match':
 				$query->setMatch($param);
 				return true;
+			case 'mailboxes':
+				if ($param === 'all') {
+					$query->setAllMailboxes(true);
+				}
+				return true;
 			case 'mentions':
 				if ($param === 'true') {
 					$query->setMentionsMe(true);

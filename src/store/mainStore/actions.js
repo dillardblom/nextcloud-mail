@@ -122,6 +122,7 @@ import {
 	priorityImportantQuery,
 	priorityOtherQuery,
 } from '../../util/priorityInbox.js'
+import { searchesAllMailboxes } from '../../util/searchAllMailboxes.js'
 import { wait } from '../../util/wait.js'
 import {
 	FOLLOW_UP_MAILBOX_ID,
@@ -836,6 +837,7 @@ export default function mainStoreActions() {
 						andThen(tap((envelopes) => this.addEnvelopesMutation({
 							envelopes,
 							query,
+							listMailboxId: searchesAllMailboxes(query) ? mailboxId : undefined,
 						}))),
 					)
 
@@ -848,6 +850,7 @@ export default function mainStoreActions() {
 						query,
 						envelopes,
 						addToUnifiedMailboxes,
+						listMailboxId: searchesAllMailboxes(query) ? mailboxId : undefined,
 					}))),
 				)(mailbox.accountId, mailboxId, query, undefined, PAGE_SIZE, this.getPreference('sort-order'), this.getPreference('layout-message-view'), includeCacheBuster ? mailbox.cacheBuster : undefined, signal)
 			})
@@ -944,6 +947,7 @@ export default function mainStoreActions() {
 						query,
 						envelopes,
 						addToUnifiedMailboxes,
+						listMailboxId: searchesAllMailboxes(query) ? mailboxId : undefined,
 					})
 					return envelopes
 				}
@@ -980,6 +984,7 @@ export default function mainStoreActions() {
 						query,
 						envelopes,
 						addToUnifiedMailboxes,
+						listMailboxId: searchesAllMailboxes(query) ? mailboxId : undefined,
 					})
 					return envelopes
 				})
@@ -1025,8 +1030,14 @@ export default function mainStoreActions() {
 					}))
 				}
 
-				const ids = this.getEnvelopes(mailboxId, query).map((env) => env.databaseId)
-				const lastTimestamp = this.getPreference('sort-order') === 'newest' ? null : this.getEnvelopes(mailboxId, query)[0]?.dateInt
+				const ownEnvelopes = this.getEnvelopes(mailboxId, query)
+					.filter((env) => env.mailboxId === mailboxId)
+				if (searchesAllMailboxes(query) && ownEnvelopes.length === 0) {
+					// Without known ids the server would send every match of the folder as new
+					return []
+				}
+				const ids = ownEnvelopes.map((env) => env.databaseId)
+				const lastTimestamp = this.getPreference('sort-order') === 'newest' ? null : ownEnvelopes[0]?.dateInt
 				logger.debug(`mailbox sync of ${mailboxId} (${query}) has ${ids.length} known IDs. ${lastTimestamp} is the last known message timestamp`, { mailbox })
 				return syncEnvelopesExternal(mailbox.accountId, mailboxId, ids, lastTimestamp, query, init, this.getPreference('sort-order'))
 					.then((syncData) => {
@@ -1037,6 +1048,7 @@ export default function mainStoreActions() {
 						this.addEnvelopesMutation({
 							envelopes: syncData.newMessages,
 							query,
+							listMailboxId: searchesAllMailboxes(query) ? mailboxId : undefined,
 						})
 
 						syncData.newMessages.forEach((envelope) => {
@@ -1981,7 +1993,7 @@ export default function mainStoreActions() {
 				const index = existing.findIndex((id) => this.envelopes[id].threadRootId === envelope.threadRootId)
 				if (index === -1) {
 					existing.push(envelope.databaseId)
-				} else {
+				} else if ((this.envelopes[existing[index]].dateInt ?? 0) <= (envelope.dateInt ?? 0)) {
 					existing[index] = envelope.databaseId
 				}
 			}
@@ -2175,6 +2187,7 @@ export default function mainStoreActions() {
 			query,
 			envelopes,
 			addToUnifiedMailboxes = true,
+			listMailboxId,
 		}) {
 			if (envelopes.length === 0) {
 				return
@@ -2186,11 +2199,11 @@ export default function mainStoreActions() {
 			const orderByDateInt = orderBy(idToDateInt, this.preferences['sort-order'] === 'newest' ? 'desc' : 'asc')
 
 			envelopes.forEach((envelope) => {
-				const mailbox = this.mailboxes[envelope.mailboxId]
+				const mailbox = this.mailboxes[listMailboxId ?? envelope.mailboxId]
 				const existing = mailbox.envelopeLists[listId] || []
 				this.normalizeTags(envelope)
 				Vue.set(this.envelopes, envelope.databaseId, keepThreadSize(this.envelopes[envelope.databaseId] || {}, envelope))
-				Vue.set(envelope, 'accountId', mailbox.accountId)
+				Vue.set(envelope, 'accountId', (this.mailboxes[envelope.mailboxId] ?? mailbox).accountId)
 				Vue.set(mailbox.envelopeLists, listId, uniq(orderByDateInt(this.appendOrReplaceEnvelopeId(existing, envelope))))
 				if (!addToUnifiedMailboxes) {
 					return
@@ -2294,6 +2307,19 @@ export default function mainStoreActions() {
 			if (!envelope.seen && mailbox.unread) {
 				Vue.set(mailbox, 'unread', mailbox.unread - 1)
 			}
+
+			Object.values(this.mailboxes)
+				.filter((mb) => mb !== mailbox)
+				.forEach((mb) => {
+					Object.keys(mb.envelopeLists)
+						.filter(searchesAllMailboxes)
+						.forEach((listId) => {
+							const idx = mb.envelopeLists[listId].indexOf(id)
+							if (idx >= 0) {
+								mb.envelopeLists[listId].splice(idx, 1)
+							}
+						})
+				})
 
 			this.accountsUnmapped[UNIFIED_ACCOUNT_ID].mailboxes
 				.map((mailboxId) => this.mailboxes[mailboxId])

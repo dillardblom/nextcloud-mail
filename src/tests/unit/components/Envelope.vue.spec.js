@@ -392,6 +392,62 @@ describe('Envelope', () => {
 		expect(view.vm.hasWriteAcl).toBe(true)
 	})
 
+	describe('folder label', () => {
+		const mountEnvelope = (envelopeMailboxId, { showMailbox = true, mailbox = { databaseId: 1, specialRole: 'inbox' } } = {}) => {
+			store.accountsUnmapped[123] = { junkMailboxId: 3 }
+			store.mailboxes[1] = { databaseId: 1, displayName: 'INBOX', specialRole: 'inbox' }
+			store.mailboxes[2] = { databaseId: 2, displayName: 'Archive', specialRole: 'archive' }
+			store.mailboxes[3] = { databaseId: 3, displayName: 'Junk Mail', specialRole: 'junk' }
+			return shallowMount(Envelope, {
+				mocks: { $route },
+				propsData: {
+					data: {
+						accountId: 123,
+						mailboxId: envelopeMailboxId,
+						from: [{ email: 'info@test.com' }],
+						flags: { seen: false, flagged: false, $junk: false, answered: false, hasAttachments: false, draft: false },
+					},
+					mailbox,
+					showMailbox,
+				},
+				store,
+				localVue,
+			})
+		}
+
+		it('names the folder of a message from another folder', () => {
+			const view = mountEnvelope(2)
+
+			expect(view.vm.otherMailbox.displayName).toBe('Archive')
+			expect(view.vm.inJunk).toBe(false)
+		})
+
+		it('marks a message in the junk folder', () => {
+			const view = mountEnvelope(3)
+
+			expect(view.vm.inJunk).toBe(true)
+		})
+
+		it('has no folder label for a message of the open folder', () => {
+			const view = mountEnvelope(1)
+
+			expect(view.vm.otherMailbox).toBeUndefined()
+			expect(view.vm.inJunk).toBe(false)
+		})
+
+		it('has no folder label outside an all-folder search', () => {
+			const view = mountEnvelope(3, { showMailbox: false })
+
+			expect(view.vm.otherMailbox).toBeUndefined()
+		})
+
+		it('has no folder label for an inbox message in the unified inbox', () => {
+			const view = mountEnvelope(1, { mailbox: { databaseId: 'unified', specialRole: 'inbox', isUnified: true } })
+
+			expect(view.vm.otherMailbox).toBeUndefined()
+		})
+	})
+
 	describe('account label', () => {
 		const mountEnvelope = (mailbox) => shallowMount(Envelope, {
 			mocks: {

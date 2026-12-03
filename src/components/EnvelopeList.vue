@@ -147,6 +147,7 @@
 					:selected-envelopes="selectedEnvelopes"
 					:compact-mode="compactMode"
 					:date-grouped="dateGrouped"
+					:show-mailbox="showMailboxes"
 					@delete="$emit('delete', env.databaseId)"
 					@update:selected="onEnvelopeSelectToggle(env, $event)"
 					@select-multiple="onEnvelopeSelectMultiple(env)"
@@ -217,6 +218,7 @@ import NoTrashMailboxConfiguredError
 import logger from '../logger.js'
 import useMainStore from '../store/mainStore.js'
 import { mailboxHasRights } from '../util/acl.js'
+import { searchesAllMailboxes } from '../util/searchAllMailboxes.js'
 
 export default {
 	name: 'EnvelopeList',
@@ -320,6 +322,10 @@ export default {
 
 	computed: {
 		...mapStores(useMainStore),
+		showMailboxes() {
+			return searchesAllMailboxes(this.searchQuery)
+		},
+
 		sortOrder() {
 			return this.mainStore.getPreference('sort-order', 'newest')
 		},

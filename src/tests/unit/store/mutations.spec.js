@@ -1025,6 +1025,119 @@ describe('Pinia store mutations', () => {
 		})
 	})
 
+	it('adds envelopes of other mailboxes to the list of an all-folder search', () => {
+		store.$patch({
+			accountsUnmapped: {
+				[UNIFIED_ACCOUNT_ID]: {
+					accountId: UNIFIED_ACCOUNT_ID,
+					id: UNIFIED_ACCOUNT_ID,
+					mailboxes: [UNIFIED_INBOX_ID],
+				},
+			},
+			mailboxes: {
+				27: { accountId: 13, specialRole: 'inbox', envelopeLists: {} },
+				28: { accountId: 13, specialRole: 'junk', envelopeLists: {} },
+				[UNIFIED_INBOX_ID]: { id: UNIFIED_INBOX_ID, specialRole: 'inbox', envelopeLists: {} },
+			},
+			preferences: { 'sort-order': 'newest' },
+		})
+
+		store.addEnvelopesMutation({
+			query: 'subject:invoice mailboxes:all',
+			listMailboxId: 27,
+			envelopes: [
+				{ mailboxId: 28, databaseId: 2, dateInt: 200, threadRootId: 'b' },
+				{ mailboxId: 27, databaseId: 1, dateInt: 100, threadRootId: 'a' },
+			],
+		})
+
+		expect(store.mailboxes[27].envelopeLists['subject:invoice mailboxes:all']).toEqual([2, 1])
+		expect(store.mailboxes[28].envelopeLists).toEqual({})
+		expect(store.mailboxes[UNIFIED_INBOX_ID].envelopeLists['subject:invoice mailboxes:all']).toEqual([2, 1])
+	})
+
+	it('keeps the latest message of a thread when an older one of another folder arrives', () => {
+		store.$patch({
+			accountsUnmapped: {
+				[UNIFIED_ACCOUNT_ID]: { accountId: UNIFIED_ACCOUNT_ID, id: UNIFIED_ACCOUNT_ID, mailboxes: [] },
+			},
+			mailboxes: {
+				27: { accountId: 13, specialRole: 'inbox', envelopeLists: {} },
+				29: { accountId: 13, specialRole: 'sent', envelopeLists: {} },
+			},
+			preferences: { 'sort-order': 'newest' },
+		})
+
+		store.addEnvelopesMutation({
+			query: 'mailboxes:all',
+			listMailboxId: 27,
+			envelopes: [{ mailboxId: 27, databaseId: 1, dateInt: 300, threadRootId: 'a' }],
+		})
+		store.addEnvelopesMutation({
+			query: 'mailboxes:all',
+			listMailboxId: 27,
+			envelopes: [{ mailboxId: 29, databaseId: 2, dateInt: 100, threadRootId: 'a' }],
+		})
+
+		expect(store.mailboxes[27].envelopeLists['mailboxes:all']).toEqual([1])
+	})
+
+	it('adds a message of a folder the client does not know to an all-folder search', () => {
+		store.$patch({
+			accountsUnmapped: {
+				[UNIFIED_ACCOUNT_ID]: { accountId: UNIFIED_ACCOUNT_ID, id: UNIFIED_ACCOUNT_ID, mailboxes: [] },
+			},
+			mailboxes: {
+				27: { accountId: 13, specialRole: 'inbox', envelopeLists: {} },
+			},
+			preferences: { 'sort-order': 'newest' },
+		})
+
+		store.addEnvelopesMutation({
+			query: 'mailboxes:all',
+			listMailboxId: 27,
+			envelopes: [{ mailboxId: 99, databaseId: 5, dateInt: 100, threadRootId: 'x' }],
+		})
+
+		expect(store.mailboxes[27].envelopeLists['mailboxes:all']).toEqual([5])
+	})
+
+	it('removes an envelope from all-folder searches of other mailboxes', () => {
+		store.$patch({
+			accountsUnmapped: {
+				[UNIFIED_ACCOUNT_ID]: {
+					accountId: UNIFIED_ACCOUNT_ID,
+					id: UNIFIED_ACCOUNT_ID,
+					mailboxes: [],
+				},
+			},
+			envelopes: {
+				2: { mailboxId: 28, databaseId: 2 },
+			},
+			mailboxes: {
+				27: {
+					specialRole: 'inbox',
+					envelopeLists: {
+						'subject:invoice mailboxes:all': [2, 1],
+						'subject:invoice': [1],
+					},
+				},
+				28: {
+					specialRole: 'junk',
+					envelopeLists: { '': [2] },
+				},
+			},
+		})
+
+		store.removeEnvelopeMutation({ id: 2 })
+
+		expect(store.mailboxes[27].envelopeLists).toEqual({
+			'subject:invoice mailboxes:all': [1],
+			'subject:invoice': [1],
+		})
+		expect(store.mailboxes[28].envelopeLists).toEqual({ '': [] })
+	})
+
 	it('adds a thread', () => {
 		const envelope = {
 			databaseId: 123,

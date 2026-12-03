@@ -16,12 +16,39 @@ use OCA\Mail\Db\Mailbox;
 use OCA\Mail\Exception\ServiceException;
 use OCA\Mail\IMAP\IMAPClientFactory;
 use OCA\Mail\Service\Search\SearchQuery;
+use Psr\Log\LoggerInterface;
 use function array_reduce;
 
 class Provider {
 	public function __construct(
 		private IMAPClientFactory $clientFactory,
+		private LoggerInterface $logger,
 	) {
+	}
+
+	/**
+	 * A mailbox the server can't search is left out of the result
+	 *
+	 * @param Mailbox[] $mailboxes
+	 *
+	 * @return array<int, int[]> the matching UIDs by mailbox id
+	 */
+	public function findMatchesInMailboxes(Account $account, array $mailboxes, SearchQuery $searchQuery): array {
+		$client = $this->clientFactory->getClient($account);
+		$query = $this->convertMailQueryToHordeQuery($searchQuery);
+		$matches = [];
+		try {
+			foreach ($mailboxes as $mailbox) {
+				try {
+					$matches[$mailbox->getId()] = $client->search($mailbox->getName(), $query)['match']->ids;
+				} catch (Horde_Imap_Client_Exception $e) {
+					$this->logger->info('Could not search mailbox ' . $mailbox->getId() . ': ' . $e->getMessage(), ['exception' => $e]);
+				}
+			}
+		} finally {
+			$client->logout();
+		}
+		return $matches;
 	}
 
 	/**

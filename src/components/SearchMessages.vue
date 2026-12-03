@@ -9,8 +9,8 @@
 				v-model="query"
 				type="text"
 				class="search-messages--input"
-				:placeholder="t('mail', 'Search in folder')"
-				:aria-label="t('mail', 'Search in folder')"
+				:placeholder="searchPlaceholder"
+				:aria-label="searchPlaceholder"
 				@focus="showButtons = true"
 				@blur="hideButtonsWithDelay(true)">
 			<NcButton
@@ -231,6 +231,20 @@
 					</div>
 
 					<div class="modal-inner--field">
+						<label class="modal-inner--label">
+							{{ t('mail', 'Folders') }}
+						</label>
+						<div class="modal-inner--container">
+							<NcCheckboxRadioSwitch v-model="searchAllMailboxes">
+								{{ t('mail', 'Search in all folders') }}
+							</NcCheckboxRadioSwitch>
+							<p class="search-all-mailboxes__hint">
+								{{ t('mail', 'Folders that have never been opened are not searched.') }}
+							</p>
+						</div>
+					</div>
+
+					<div class="modal-inner--field">
 						<label class="modal-inner--label" for="fromId">
 							{{ t('mail', 'Marked as') }}
 						</label>
@@ -292,6 +306,12 @@
 				:variant="hasToMeActive ? 'primary' : 'secondary'"
 				:aria-label="t('mail', 'To me')"
 				@click.native="toggleCurrentUser" />
+			<NcChip
+				:text="t('mail', 'All folders')"
+				:no-close="true"
+				:variant="searchAllMailboxes ? 'primary' : 'secondary'"
+				:aria-label="t('mail', 'Search in all folders')"
+				@click.native="toggleAllMailboxes" />
 		</div>
 	</div>
 </template>
@@ -361,6 +381,7 @@ export default {
 			searchInMessageBody: null,
 			searchFlags: [],
 			mentionsMe: false,
+			searchAllMailboxes: false,
 			startDate: null,
 			endDate: null,
 			dialogButtons: [
@@ -413,7 +434,11 @@ export default {
 		},
 
 		hasQuickFiltersActive() {
-			return this.hasAttachmentActive || this.hasUnreadActive || this.hasToMeActive
+			return this.hasAttachmentActive || this.hasUnreadActive || this.hasToMeActive || this.searchAllMailboxes
+		},
+
+		searchPlaceholder() {
+			return this.searchAllMailboxes ? t('mail', 'Search in all folders') : t('mail', 'Search in folder')
 		},
 
 		filterChanged() {
@@ -441,6 +466,7 @@ export default {
 				tags: this.selectedTags.length > 0 ? this.selectedTags.map((item) => item.id) : '',
 				flags: this.searchFlags.length > 0 ? this.searchFlags.map((item) => item) : '',
 				mentions: this.mentionsMe,
+				mailboxes: this.searchAllMailboxes ? 'all' : '',
 				start: this.prepareStart(),
 				end: this.prepareEnd(),
 			}
@@ -530,6 +556,13 @@ export default {
 			})
 		},
 
+		toggleAllMailboxes() {
+			this.searchAllMailboxes = !this.searchAllMailboxes
+			this.$nextTick(() => {
+				this.sendQueryEvent()
+			})
+		},
+
 		toggleUnread() {
 			if (this.searchFlags.includes('unread')) {
 				this.searchFlags = this.searchFlags.filter((flag) => flag !== 'unread')
@@ -591,6 +624,7 @@ export default {
 			this.startDate = null
 			this.endDate = null
 			this.mentionsMe = false
+			this.searchAllMailboxes = false
 			this.sendQueryEvent()
 		},
 
@@ -839,11 +873,15 @@ export default {
 	width:100%;
 }
 
+.search-all-mailboxes__hint {
+	color: var(--color-text-maxcontrast);
+}
+
 .filter-buttons {
 	display: flex;
 	justify-content: center;
 	align-items: center;
-	flex-wrap: nowrap;
+	flex-wrap: wrap;
 	gap: 4px;
 	overflow: hidden;
 	padding: 0 5px 5px 5px;

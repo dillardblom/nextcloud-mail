@@ -723,7 +723,7 @@ export default {
 		},
 
 		mailbox() {
-			return this.mainStore.getMailbox(this.mailboxId)
+			return this.mainStore.getMailbox(this.envelope.mailboxId) ?? this.mainStore.getMailbox(this.mailboxId)
 		},
 
 		archiveMailbox() {

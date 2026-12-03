@@ -447,6 +447,47 @@ describe('Vuex store actions', () => {
 		})
 	})
 
+	describe('sync of an all-folder search', () => {
+		beforeEach(() => {
+			const account = { id: 13, personalNamespace: 'INBOX.', mailboxes: [] }
+			store.addAccountMutation(account)
+			store.addMailboxMutation({
+				account,
+				mailbox: { id: 'INBOX', name: 'INBOX', databaseId: 21, accountId: 13, specialRole: 'inbox' },
+			})
+			store.addMailboxMutation({
+				account,
+				mailbox: { id: 'Junk', name: 'Junk', databaseId: 22, accountId: 13, specialRole: 'junk' },
+			})
+			store.envelopes[22001] = { databaseId: 22001, mailboxId: 22, dateInt: 300 }
+			store.envelopes[21001] = { databaseId: 21001, mailboxId: 21, dateInt: 200 }
+		})
+
+		it('does not sync a list without a message of the open folder', async () => {
+			store.mailboxes[21].envelopeLists[''] = [22001]
+
+			const result = await store.syncEnvelopes({ mailboxId: 21, query: 'subject:invoice mailboxes:all' })
+
+			expect(result).toEqual([])
+			expect(MessageService.syncEnvelopes).not.toHaveBeenCalled()
+		})
+
+		it('sends only the messages of the open folder as known', async () => {
+			store.mailboxes[21].envelopeLists[''] = [22001, 21001]
+			MessageService.syncEnvelopes.mockResolvedValueOnce({
+				newMessages: [],
+				changedMessages: [],
+				vanishedMessages: [],
+				stats: { unread: 0 },
+			})
+
+			await store.syncEnvelopes({ mailboxId: 21, query: 'subject:invoice mailboxes:all' })
+
+			expect(MessageService.syncEnvelopes).toHaveBeenCalledTimes(1)
+			expect(MessageService.syncEnvelopes.mock.calls[0][2]).toEqual([21001])
+		})
+	})
+
 	it('passes the abort signal to every mailbox of a unified mailbox', async () => {
 		const account = {
 			id: 13,
