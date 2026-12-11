@@ -77,7 +77,7 @@
 						v-model="showPriorityInbox"
 						:label="t('mail', 'Show priority inbox')"
 						:disabled="hasLoadingState('priority-inbox')"
-						:description="t('mail', 'When off, the priority inbox is not shown in the navigation')" />
+						:description="t('mail', 'When off, the priority inbox is not shown in the navigation. Follow-up reminders are only shown there, so they are hidden too.')" />
 				</NcFormBox>
 				<NcRadioGroup v-model="layoutMode" :label="t('mail', 'Layout')">
 					<NcRadioGroupButton :label="t('mail', 'Vertical split')" value="vertical-split" :disabled="hasLoadingState('layout-mode')">
@@ -350,7 +350,7 @@ import List from './textBlocks/List.vue'
 import TextEditor from './TextEditor.vue'
 import TrustedSenders from './TrustedSenders.vue'
 import Logger from '../logger.js'
-import { PRIORITY_INBOX_ID, UNIFIED_INBOX_ID } from '../store/constants.js'
+import { PRIORITY_INBOX_ID } from '../store/constants.js'
 import useMainStore from '../store/mainStore.js'
 
 export default {
@@ -801,7 +801,7 @@ export default {
 				if (!enabled && this.$route.params.mailboxId === PRIORITY_INBOX_ID) {
 					await this.$router.push({
 						name: 'mailbox',
-						params: { mailboxId: UNIFIED_INBOX_ID },
+						params: { mailboxId: this.mainStore.getDefaultMailboxId() },
 					})
 				}
 			} catch (error) {

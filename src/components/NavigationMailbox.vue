@@ -209,7 +209,6 @@ import { translate as translateMailboxName } from '../i18n/MailboxTranslator.js'
 import logger from '../logger.js'
 import { getMailboxStatus, repairMailbox } from '../service/MailboxService.js'
 import { clearCache } from '../service/MessageService.js'
-import { PRIORITY_INBOX_ID } from '../store/constants.js'
 import useMainStore from '../store/mainStore.js'
 import { mailboxHasRights } from '../util/acl.js'
 
@@ -628,7 +627,7 @@ export default {
 									this.$router.push({
 										name: 'mailbox',
 										params: {
-											mailboxId: PRIORITY_INBOX_ID,
+											mailboxId: this.mainStore.getDefaultMailboxId(),
 										},
 									})
 								}
