@@ -295,4 +295,36 @@ describe('NavigationMailbox', () => {
 
 		expect(view.vm.hasDeleteAcl).toBe(true)
 	})
+
+	describe('deleting the open folder', () => {
+		afterEach(() => {
+			delete OC.dialogs
+		})
+
+		it('opens the default mailbox', async () => {
+			const push = vi.fn()
+			OC.dialogs = { confirmDestructive: vi.fn((text, title, buttons, callback) => callback(true)), YES_NO_BUTTONS: 70 }
+			store.deleteMailbox = vi.fn().mockResolvedValue()
+			store.getDefaultMailboxId = vi.fn().mockReturnValue(11)
+			const view = shallowMount(NavigationMailbox, {
+				propsData: {
+					account: {},
+					mailbox: {
+						databaseId: 7,
+						displayName: 'Old',
+					},
+				},
+				mocks: {
+					$route: { name: 'mailbox', params: { mailboxId: '7' } },
+					$router: { push },
+				},
+				localVue,
+			})
+
+			view.vm.deleteMailbox()
+			await vi.waitFor(() => expect(push).toHaveBeenCalled())
+
+			expect(push).toHaveBeenCalledWith({ name: 'mailbox', params: { mailboxId: 11 } })
+		})
+	})
 })
