@@ -35,7 +35,7 @@ The last column refers to the item in our own wish list.
 | Reply actions named after what they do ("Reply all" / "Reply") | `fix/no-draft-without-edits` | not submitted | 11 |
 | Reply from the message list again | `feat/list-reply` | not submitted | 16 |
 | Type to find an account or alias in the From field | `feat/searchable-from` | not submitted | 8 |
-| Convert non-UTF-8 subjects and recipients before insert | `fix/utf8-recipient-labels` | PR #13782, open. The build carries the first version; the reworked PR (invalid UTF-8 replaced in `Address::getLabel()` and in Message-ID/In-Reply-To/References) is not in it yet, see below | – |
+| Convert non-UTF-8 subjects and recipients before insert | `fix/utf8-recipient-labels` | PR #13782, open. The first version converts on insert; since the build after 5.13.6-db also the reworked PR: Message-ID/In-Reply-To/References scrubbed, and names converted from Windows-1252 in `Address::getLabel()` instead of scrubbed as in the PR, so "Noël" stays "Noël" (in `branch-5-13`, not yet built) | – |
 | `mail:account:list` and better account commands | `feat/account-commands-help` | not submitted | – |
 | Number of messages of a thread in the message list, also in the unread dot; updated after a background sync, up and down | `feat/thread-count` | not submitted. Also for a reply in another folder, such as Sent (since 5.13.4-db.5) | 13a |
 | Select across date groups, and "Select all" | `feat/select-across-groups` | not submitted. Shift-click range starts from the last clicked message itself, not its old position in the list (since 5.13.4-db.4) | 15 |
@@ -121,7 +121,6 @@ Points to settle before submitting `fix/signature-html-formatting` to nextcloud/
 
 | Change | Branch | Why |
 |---|---|---|
-| Reworked UTF-8 fix of PR #13782: invalid UTF-8 replaced in `Address::getLabel()` and in Message-ID/In-Reply-To/References, `AddressTest` runs with the unit tests | `fix/utf8-recipient-labels` (fork copy, commits 89e9c514d and 5e09d39f9) | made for the review on `main` on 2026-12-09; the build still has the first version, which covers the same cases on insert |
 | Remove the `loadMore` bus handler when a list unmounts | `fix/mailbox-unsubscribe-load-more` | `main` only: 5.13 uses `load-more` everywhere |
 | Reconcile known messages on the initial sync | `fix/sync-init-reconcile-known` | follow-up on #13823, never submitted or tested in a build |
 | At most `MAX_NEW_MESSAGES` new messages per partial sync | `fix/partial-sync-bound` | obsolete: upstream fixed #13778 with #14322/#14323 |
@@ -160,7 +159,7 @@ builds; "main" means against upstream `main`, for a pull request.
 | `fix/sync-init-reconcile-known` | main | no | follow-up on #13823: reconcile known messages on the initial sync; not submitted |
 | `fix/partial-sync-bound` | main | no | at most `MAX_NEW_MESSAGES` new messages per partial sync (upstream issue #13778); not submitted |
 | `fix/sync-token-before-search` | main | yes | PR #14030, closed in favor of #14338 |
-| `fix/utf8-recipient-labels` | main | first version only | PR #13782; the fork copy is the reworked PR (not in the build yet), the local copy the older 5.12 version that is in the build |
+| `fix/utf8-recipient-labels` | main | yes (rework from the next build) | PR #13782; the fork copy is the reworked PR, the local copy the older 5.12 version |
 | `feat/account-commands-help` | main | yes | |
 | `fix/no-draft-without-edits` | 5.12 | yes | needs a port to `main` |
 | `fix/no-draft-signature-only` | 5.12 | yes | |
