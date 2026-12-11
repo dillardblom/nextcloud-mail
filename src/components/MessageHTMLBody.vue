@@ -16,6 +16,7 @@
 			<NeedsTranslationInfo
 				v-if="detectedForeignLanguage"
 				:is-html="true"
+				:account-id="message.accountId"
 				@translate="$emit('translate', detectedForeignLanguage)" />
 			<div id="message-container" :class="{ scroll: !fullHeight }">
 				<!-- allow-scripts: the server-injected iframe-resizer child must run to size the frame to its content.
