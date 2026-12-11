@@ -177,7 +177,7 @@ export default {
 		}),
 
 		llmProcessingEnabled() {
-			return this.summariesAvailable && this.mainStore.isAiEnabled()
+			return this.summariesAvailable && this.mainStore.isAiEnabled(this.envelope.accountId)
 		},
 
 		dateFormat() {

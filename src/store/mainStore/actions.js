@@ -2692,8 +2692,11 @@ export default function mainStoreActions() {
 		isPriorityInboxShown() {
 			return this.getPreference('priority-inbox', 'true') !== 'false'
 		},
-		isAiEnabled() {
-			return this.getPreference('ai-features', 'true') !== 'false'
+		isAiEnabled(accountId) {
+			if (this.getPreference('ai-features', 'true') === 'false') {
+				return false
+			}
+			return this.accountsUnmapped[accountId]?.ownerAiFeatures !== false
 		},
 		getDefaultMailboxId() {
 			if (this.isPriorityInboxShown()) {
