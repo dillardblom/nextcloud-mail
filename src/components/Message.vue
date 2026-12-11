@@ -36,6 +36,7 @@
 			:message="message"
 			:full-height="fullHeight"
 			@load="$emit('load', $event)"
+			@settled="$emit('settled')"
 			@print-shortcut="$emit('print-shortcut')"
 			@reply-shortcut="$emit('reply-shortcut')"
 			@translate="$emit('translate', $event)" />

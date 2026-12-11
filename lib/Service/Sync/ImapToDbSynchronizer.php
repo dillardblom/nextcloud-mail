@@ -17,12 +17,14 @@ use OCA\Mail\Account;
 use OCA\Mail\Contracts\IMailManager;
 use OCA\Mail\Db\Mailbox;
 use OCA\Mail\Db\MailboxMapper;
+use OCA\Mail\Db\Message;
 use OCA\Mail\Db\MessageMapper as DatabaseMessageMapper;
 use OCA\Mail\Db\Tag;
 use OCA\Mail\Db\TagMapper;
 use OCA\Mail\Events\NewMessagesSynchronized;
 use OCA\Mail\Events\SynchronizationEvent;
 use OCA\Mail\Exception\ClientException;
+use OCA\Mail\Exception\CouldNotConnectException;
 use OCA\Mail\Exception\IncompleteSyncException;
 use OCA\Mail\Exception\MailboxDoesNotSupportModSequencesException;
 use OCA\Mail\Exception\MailboxLockedException;
@@ -41,14 +43,17 @@ use OCP\EventDispatcher\IEventDispatcher;
 use Psr\Log\LoggerInterface;
 use Throwable;
 use function array_chunk;
+use function array_diff;
 use function array_filter;
 use function array_map;
 use function register_shutdown_function;
+use function sort;
 use function sprintf;
 
 class ImapToDbSynchronizer {
 	/** @var int */
 	public const MAX_NEW_MESSAGES = 5000;
+	public const PARTIAL_SYNC_CHUNK_SIZE = 500;
 
 	/** @var IEventDispatcher */
 	private $dispatcher;
@@ -96,17 +101,23 @@ class ImapToDbSynchronizer {
 				continue;
 			}
 			$logger->debug("Syncing {$mailbox->getId()}");
-			if ($this->sync(
-				$account,
-				$client,
-				$mailbox,
-				$logger,
-				$criteria,
-				null,
-				$force,
-				true
-			)) {
-				$rebuildThreads = true;
+			try {
+				if ($this->sync(
+					$account,
+					$client,
+					$mailbox,
+					$logger,
+					$criteria,
+					null,
+					$force,
+					true
+				)) {
+					$rebuildThreads = true;
+				}
+			} catch (MailboxLockedException $e) {
+				$logger->info("Skipping mailbox {$mailbox->getId()}, another process is syncing it", [
+					'exception' => $e,
+				]);
 			}
 		}
 
@@ -182,11 +193,18 @@ class ImapToDbSynchronizer {
 		bool $batchSync = false): bool {
 
 		$rebuildThreads = true;
+		try {
+			// Also for folders that can't be selected, so that a successful sync proves the login.
+			// Fetching capabilities needs it as well.
+			$client->login();
+		} catch (Horde_Imap_Client_Exception $e) {
+			$mailAccount = $account->getMailAccount();
+			throw new CouldNotConnectException($e, 'IMAP', $mailAccount->getInboundHost(), $mailAccount->getInboundPort());
+		}
+
 		if ($mailbox->getSelectable() === false) {
 			return $rebuildThreads;
 		}
-
-		$client->login(); // Need to login before fetching capabilities.
 
 		// There is no partial sync when using QRESYNC. As per RFC the client will always pull
 		// all changes. This is a cheap operation when using QRESYNC as the server keeps track
@@ -202,22 +220,27 @@ class ImapToDbSynchronizer {
 				| Horde_Imap_Client::SYNC_FLAGSUIDS
 				| Horde_Imap_Client::SYNC_VANISHEDUIDS;
 		}
+		if ($force) {
+			$criteria |= Horde_Imap_Client::SYNC_NEWMSGSUIDS
+				| Horde_Imap_Client::SYNC_FLAGSUIDS
+				| Horde_Imap_Client::SYNC_VANISHEDUIDS;
+		}
 
-		if ($force || ($criteria & Horde_Imap_Client::SYNC_NEWMSGSUIDS)) {
+		if ($criteria & Horde_Imap_Client::SYNC_NEWMSGSUIDS) {
 			$logger->debug("Locking mailbox {$mailbox->getId()} for new messages sync");
 			$this->mailboxMapper->lockForNewSync($mailbox);
 		}
-		if ($force || ($criteria & Horde_Imap_Client::SYNC_FLAGSUIDS)) {
+		if ($criteria & Horde_Imap_Client::SYNC_FLAGSUIDS) {
 			$logger->debug("Locking mailbox {$mailbox->getId()} for changed messages sync");
 			$this->mailboxMapper->lockForChangeSync($mailbox);
 		}
-		if ($force || ($criteria & Horde_Imap_Client::SYNC_VANISHEDUIDS)) {
+		if ($criteria & Horde_Imap_Client::SYNC_VANISHEDUIDS) {
 			$logger->debug("Locking mailbox {$mailbox->getId()} for vanished messages sync");
 			$this->mailboxMapper->lockForVanishedSync($mailbox);
 		}
 
-		register_shutdown_function(function () use ($force, $criteria, $logger, $mailbox) {
-			$this->unlockMailbox($force, $criteria, $logger, $mailbox);
+		register_shutdown_function(function () use ($criteria, $logger, $mailbox) {
+			$this->unlockMailbox($criteria, $logger, $mailbox);
 		});
 
 		try {
@@ -226,7 +249,7 @@ class ImapToDbSynchronizer {
 				|| $mailbox->getSyncChangedToken() === null
 				|| $mailbox->getSyncVanishedToken() === null) {
 				$logger->debug("Running initial sync for {$mailbox->getId()}");
-				$this->runInitialSync($client, $account, $mailbox, $logger);
+				$this->runInitialSync($client, $account, $mailbox, $logger, $criteria);
 			} else {
 				try {
 					$logger->debug("Running partial sync for {$mailbox->getId()} with criteria $criteria");
@@ -234,25 +257,27 @@ class ImapToDbSynchronizer {
 					$rebuildThreads = $this->runPartialSync($client, $account, $mailbox, $logger, $hasQresync, $criteria, $knownUids);
 				} catch (UidValidityChangedException $e) {
 					$logger->warning("Mailbox UID validity changed. Wiping cache and performing full sync for {$mailbox->getId()}");
+					$this->refreshLocks($criteria, $mailbox);
 					$this->resetCache($account, $mailbox);
 					$logger->debug("Running initial sync for {$mailbox->getId()} after cache reset");
-					$this->runInitialSync($client, $account, $mailbox, $logger);
+					$this->runInitialSync($client, $account, $mailbox, $logger, $criteria);
 				} catch (MailboxDoesNotSupportModSequencesException $e) {
 					$logger->warning("Mailbox does not support mod-sequences error occurred. Wiping cache and performing full sync for {$mailbox->getId()}", [
 						'exception' => $e,
 					]);
+					$this->refreshLocks($criteria, $mailbox);
 					$this->resetCache($account, $mailbox);
 					$logger->debug("Running initial sync for {$mailbox->getId()} after cache reset - no mod-sequences error");
-					$this->runInitialSync($client, $account, $mailbox, $logger);
+					$this->runInitialSync($client, $account, $mailbox, $logger, $criteria);
 				}
 			}
-		} catch (ServiceException $e) {
+		} catch (ServiceException|MailboxLockedException $e) {
 			// Just rethrow, don't wrap into another exception
 			throw $e;
 		} catch (Throwable $e) {
 			throw new ServiceException("Sync failed for {$account->getId()}:{$mailbox->getName()}: {$e->getMessage()}", 0, $e);
 		} finally {
-			$this->unlockMailbox($force, $criteria, $logger, $mailbox);
+			$this->unlockMailbox($criteria, $logger, $mailbox);
 		}
 
 		if (!$batchSync) {
@@ -268,18 +293,30 @@ class ImapToDbSynchronizer {
 		return $rebuildThreads;
 	}
 
-	private function unlockMailbox(bool $force, int $criteria, LoggerInterface $logger, Mailbox $mailbox): void {
-		if (($force || ($criteria & Horde_Imap_Client::SYNC_VANISHEDUIDS))
+	/**
+	 * @throws MailboxLockedException if another process took over a lock of this sync
+	 */
+	private function refreshLocks(int $criteria, Mailbox $mailbox): void {
+		$this->mailboxMapper->refreshSyncLocks(
+			$mailbox,
+			($criteria & Horde_Imap_Client::SYNC_NEWMSGSUIDS) !== 0,
+			($criteria & Horde_Imap_Client::SYNC_FLAGSUIDS) !== 0,
+			($criteria & Horde_Imap_Client::SYNC_VANISHEDUIDS) !== 0,
+		);
+	}
+
+	private function unlockMailbox(int $criteria, LoggerInterface $logger, Mailbox $mailbox): void {
+		if (($criteria & Horde_Imap_Client::SYNC_VANISHEDUIDS)
 			&& $mailbox->getSyncVanishedLock() !== null) {
 			$logger->debug("Unlocking mailbox {$mailbox->getId()} from vanished messages sync");
 			$this->mailboxMapper->unlockFromVanishedSync($mailbox);
 		}
-		if (($force || ($criteria & Horde_Imap_Client::SYNC_FLAGSUIDS))
+		if (($criteria & Horde_Imap_Client::SYNC_FLAGSUIDS)
 			&& $mailbox->getSyncChangedLock() !== null) {
 			$logger->debug("Unlocking mailbox {$mailbox->getId()} from changed messages sync");
 			$this->mailboxMapper->unlockFromChangedSync($mailbox);
 		}
-		if (($force || ($criteria & Horde_Imap_Client::SYNC_NEWMSGSUIDS))
+		if (($criteria & Horde_Imap_Client::SYNC_NEWMSGSUIDS)
 			&& $mailbox->getSyncNewLock() !== null) {
 			$logger->debug("Unlocking mailbox {$mailbox->getId()} from new messages sync");
 			$this->mailboxMapper->unlockFromNewSync($mailbox);
@@ -289,12 +326,14 @@ class ImapToDbSynchronizer {
 	/**
 	 * @throws ServiceException
 	 * @throws IncompleteSyncException
+	 * @throws MailboxLockedException
 	 */
 	private function runInitialSync(
 		Horde_Imap_Client_Base $client,
 		Account $account,
 		Mailbox $mailbox,
-		LoggerInterface $logger): void {
+		LoggerInterface $logger,
+		int $criteria): void {
 		$perf = $this->performanceLogger->startWithLogger(
 			"Initial sync {$account->getId()}:{$mailbox->getName()}",
 			$logger
@@ -332,6 +371,7 @@ class ImapToDbSynchronizer {
 			}
 
 			foreach (array_chunk($imapMessages['messages'], 500) as $chunk) {
+				$this->refreshLocks($criteria, $mailbox);
 				$messages = array_map(static fn (IMAPMessage $imapMessage) => $imapMessage->toDbMessage($mailbox->getId(), $account->getMailAccount()), $chunk);
 				$this->dbMapper->insertBulk($account, ...$messages);
 				$perf->step(sprintf('persist %d messages in database', count($chunk)));
@@ -353,6 +393,7 @@ class ImapToDbSynchronizer {
 			$noCacheClient->logout();
 		}
 
+		$this->refreshLocks($criteria, $mailbox);
 		$mailbox->setSyncNewToken($syncToken);
 		$mailbox->setSyncChangedToken($syncToken);
 		$mailbox->setSyncVanishedToken($syncToken);
@@ -366,6 +407,7 @@ class ImapToDbSynchronizer {
 	 *
 	 * @throws ServiceException
 	 * @throws UidValidityChangedException
+	 * @throws MailboxLockedException
 	 * @return bool whether there are new or vanished messages
 	 */
 	private function runPartialSync(
@@ -386,6 +428,11 @@ class ImapToDbSynchronizer {
 		$perf->step('get all known UIDs');
 
 		$requestId = base64_encode(random_bytes(16));
+		$newToken = null;
+		$changedToken = null;
+		$vanishedToken = null;
+		$syncsChanges = ($criteria & Horde_Imap_Client::SYNC_FLAGSUIDS) !== 0;
+		$permflagsEnabled = $syncsChanges && $this->mailManager->isPermflagsEnabled($client, $account, $mailbox->getName());
 
 		// Take the new token before looking for changes. Whatever happens on the
 		// server after this point is then found by the next sync. A token taken
@@ -393,8 +440,9 @@ class ImapToDbSynchronizer {
 		// next sync only looks above its UIDNEXT.
 		$syncToken = $client->getSyncToken($mailbox->getName());
 
+		$newUids = [];
 		if ($criteria & Horde_Imap_Client::SYNC_NEWMSGSUIDS) {
-			$response = $this->synchronizer->sync(
+			[$newUids] = $this->synchronizer->sync(
 				$client,
 				new Request(
 					$requestId,
@@ -402,24 +450,22 @@ class ImapToDbSynchronizer {
 					$mailbox->getSyncNewToken(),
 					$uids
 				),
-				$account->getUserId(),
 				$hasQresync,
 				$logger,
 				Horde_Imap_Client::SYNC_NEWMSGSUIDS,
 			);
-			$perf->step('get new messages via Horde');
+			$perf->step('get new message UIDs via Horde');
+			// Also true for messages that a failed run already stored, so their threads are built
+			$newOrVanished = $newUids !== [];
 
 			// Filter out anything that is already in the DB: the messages the previous sync
 			// found after it took its token, and those of a chunk INSERT that succeeded
 			// before a later one failed (the token is not updated then). Filtering on the
 			// UIDs themselves rather than on the highest cached UID keeps a message below
 			// it that is missing from the cache.
-			$newMessages = $response->getNewMessages();
-			$cachedUids = array_flip($this->dbMapper->findCachedUids(
-				$mailbox,
-				array_map(static fn (IMAPMessage $imapMessage) => $imapMessage->getUid(), $newMessages),
-			));
-			$newMessages = array_values(array_filter($newMessages, static fn (IMAPMessage $imapMessage) => !isset($cachedUids[$imapMessage->getUid()])));
+			$cachedUids = array_flip($this->dbMapper->findCachedUids($mailbox, $newUids));
+			$newUids = array_values(array_filter($newUids, static fn (int $uid) => !isset($cachedUids[$uid])));
+			sort($newUids);
 
 			$importantTag = null;
 			try {
@@ -430,10 +476,18 @@ class ImapToDbSynchronizer {
 				]);
 			}
 
-			foreach (array_chunk($newMessages, 500) as $chunk) {
-				$dbMessages = array_map(static fn (IMAPMessage $imapMessage) => $imapMessage->toDbMessage($mailbox->getId(), $account->getMailAccount()), $chunk);
+			foreach (array_chunk($newUids, self::PARTIAL_SYNC_CHUNK_SIZE) as $chunk) {
+				$dbMessages = $this->fetchDbMessages($client, $account, $mailbox, $chunk);
+				$this->refreshLocks($criteria, $mailbox);
+				if ($dbMessages === []) {
+					continue;
+				}
 
 				$this->dbMapper->insertBulk($account, ...$dbMessages);
+				if ($hasQresync && $syncsChanges) {
+					// Removes tags that another copy with the same Message-ID left behind
+					$this->dbMapper->updateBulk($account, $permflagsEnabled, ...$dbMessages);
+				}
 
 				if ($importantTag) {
 					$classified = $this->newMessagesClassifier->classifyNewMessages(
@@ -457,11 +511,10 @@ class ImapToDbSynchronizer {
 			}
 			$perf->step('persist new messages');
 
-			$mailbox->setSyncNewToken($syncToken);
-			$newOrVanished = $newMessages !== [];
+			$newToken = $syncToken;
 		}
 		if ($criteria & Horde_Imap_Client::SYNC_FLAGSUIDS) {
-			$response = $this->synchronizer->sync(
+			[, $changedUids] = $this->synchronizer->sync(
 				$client,
 				new Request(
 					$requestId,
@@ -469,17 +522,21 @@ class ImapToDbSynchronizer {
 					$mailbox->getSyncChangedToken(),
 					$uids
 				),
-				$account->getUserId(),
 				$hasQresync,
 				$logger,
 				Horde_Imap_Client::SYNC_FLAGSUIDS,
 			);
-			$perf->step('get changed messages via Horde');
+			$perf->step('get changed message UIDs via Horde');
+			// QRESYNC can report new messages as changed too. They were just stored with their current flags.
+			$changedUids = array_diff($changedUids, $newUids);
 
-			$permflagsEnabled = $this->mailManager->isPermflagsEnabled($client, $account, $mailbox->getName());
-
-			foreach (array_chunk($response->getChangedMessages(), 500) as $chunk) {
-				$this->dbMapper->updateBulk($account, $permflagsEnabled, ...array_map(static fn (IMAPMessage $imapMessage) => $imapMessage->toDbMessage($mailbox->getId(), $account->getMailAccount()), $chunk));
+			foreach (array_chunk($changedUids, self::PARTIAL_SYNC_CHUNK_SIZE) as $chunk) {
+				$dbMessages = $this->fetchDbMessages($client, $account, $mailbox, $chunk);
+				$this->refreshLocks($criteria, $mailbox);
+				if ($dbMessages === []) {
+					continue;
+				}
+				$this->dbMapper->updateBulk($account, $permflagsEnabled, ...$dbMessages);
 			}
 			$perf->step('persist changed messages');
 
@@ -488,11 +545,11 @@ class ImapToDbSynchronizer {
 			// a silent sync and we don't update the change token until the next full
 			// mailbox sync
 			if ($knownUids === null) {
-				$mailbox->setSyncChangedToken($syncToken);
+				$changedToken = $syncToken;
 			}
 		}
 		if ($criteria & Horde_Imap_Client::SYNC_VANISHEDUIDS) {
-			$response = $this->synchronizer->sync(
+			[, , $vanishedUids] = $this->synchronizer->sync(
 				$client,
 				new Request(
 					$requestId,
@@ -500,14 +557,14 @@ class ImapToDbSynchronizer {
 					$mailbox->getSyncVanishedToken(),
 					$uids
 				),
-				$account->getUserId(),
 				$hasQresync,
 				$logger,
 				Horde_Imap_Client::SYNC_VANISHEDUIDS,
 			);
-			$perf->step('get vanished messages via Horde');
+			$perf->step('get vanished message UIDs via Horde');
 
-			foreach (array_chunk($response->getVanishedMessageUids(), 500) as $chunk) {
+			foreach (array_chunk($vanishedUids, self::PARTIAL_SYNC_CHUNK_SIZE) as $chunk) {
+				$this->refreshLocks($criteria, $mailbox);
 				$this->dbMapper->deleteByUid($mailbox, ...$chunk);
 			}
 			$perf->step('delete vanished messages');
@@ -517,14 +574,37 @@ class ImapToDbSynchronizer {
 			// a silent sync and we don't update the vanish token until the next full
 			// mailbox sync
 			if ($knownUids === null) {
-				$mailbox->setSyncVanishedToken($syncToken);
+				$vanishedToken = $syncToken;
 			}
-			$newOrVanished = $newOrVanished || !empty($response->getVanishedMessageUids());
+			$newOrVanished = $newOrVanished || $vanishedUids !== [];
+		}
+
+		$this->refreshLocks($criteria, $mailbox);
+		// Unlocking saves the mailbox, so a failed run must not have advanced any token
+		if ($newToken !== null) {
+			$mailbox->setSyncNewToken($newToken);
+		}
+		if ($changedToken !== null) {
+			$mailbox->setSyncChangedToken($changedToken);
+		}
+		if ($vanishedToken !== null) {
+			$mailbox->setSyncVanishedToken($vanishedToken);
 		}
 		$this->mailboxMapper->update($mailbox);
 		$perf->end();
 
 		return $newOrVanished;
+	}
+
+	/**
+	 * @param int[] $uids
+	 * @return Message[]
+	 */
+	private function fetchDbMessages(Horde_Imap_Client_Base $client, Account $account, Mailbox $mailbox, array $uids): array {
+		return array_map(
+			static fn (IMAPMessage $imapMessage) => $imapMessage->toDbMessage($mailbox->getId(), $account->getMailAccount()),
+			$this->imapMapper->findByIds($client, $mailbox->getName(), $uids, $account->getUserId()),
+		);
 	}
 
 	/**
@@ -554,8 +634,11 @@ class ImapToDbSynchronizer {
 				'ids' => new Horde_Imap_Client_Ids($knownUids),
 			])->ids;
 			if (count($phantomVanishedUids) > 0) {
+				$this->mailboxMapper->refreshSyncLocks($mailbox, new: false, changed: false, vanished: true);
 				$this->dbMapper->deleteByUid($mailbox, ...$phantomVanishedUids);
 			}
+		} catch (ServiceException|MailboxLockedException $e) {
+			throw $e;
 		} catch (Throwable $e) {
 			$message = sprintf(
 				'Repair sync failed for %d:%s: %s',
@@ -565,7 +648,10 @@ class ImapToDbSynchronizer {
 			);
 			throw new ServiceException($message, 0, $e);
 		} finally {
-			$this->mailboxMapper->unlockFromVanishedSync($mailbox);
+			// A lock taken over by another process was dropped by the refresh
+			if ($mailbox->getSyncVanishedLock() !== null) {
+				$this->mailboxMapper->unlockFromVanishedSync($mailbox);
+			}
 			$client->logout();
 		}
 

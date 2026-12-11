@@ -151,7 +151,7 @@ jobs:
       name: ${{ matrix.nextcloud-versions }} w/ php${{ matrix.php-versions }}-${{ matrix.db }}-${{ matrix.cache }} integration tests ${{ matrix.coverage && '(coverage)' || ''}}
       services:
           mail-dovecot-service:
-              image: ghcr.io/christophwurst/docker-imap-devel:latest@sha256:b76a062268d7342ccec549f5323a0b6dc1b6ac55b03367f474934927653f5cb5
+              image: ghcr.io/christophwurst/docker-imap-devel:v1.5.0@sha256:c60380bd48a3dbdc67fcbb5a6abc071d274c02bbc7f1eaac673c268b907fede4
               env:
                   MAILNAME: mail.domain.tld
                   MAIL_ADDRESS: user@domain.tld

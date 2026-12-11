@@ -27,6 +27,7 @@ use Horde_Mime_Mail;
 use Horde_Mime_Mdn;
 use Horde_Mime_Part;
 use Horde_Smtp_Exception;
+use Horde_Smtp_Exception_Recipients;
 use OCA\Mail\Account;
 use OCA\Mail\Address;
 use OCA\Mail\AddressList;
@@ -51,6 +52,7 @@ use OCA\Mail\Support\PerformanceLogger;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\EventDispatcher\IEventDispatcher;
 use Psr\Log\LoggerInterface;
+use Psr\Log\LogLevel;
 use Throwable;
 
 class MailTransmission implements IMailTransmission {
@@ -76,6 +78,7 @@ class MailTransmission implements IMailTransmission {
 
 	#[\Override]
 	public function sendMessage(Account $account, LocalMessage $localMessage): void {
+		$previousStatus = $localMessage->getStatus();
 		$to = $this->transmissionService->getAddressList($localMessage, Recipient::TYPE_TO, $account->getUserId());
 		$cc = $this->transmissionService->getAddressList($localMessage, Recipient::TYPE_CC, $account->getUserId());
 		$bcc = $this->transmissionService->getAddressList($localMessage, Recipient::TYPE_BCC, $account->getUserId());
@@ -151,7 +154,11 @@ class MailTransmission implements IMailTransmission {
 			$mimePart = $this->transmissionService->getSignMimePart($localMessage, $account, $mimePart);
 			$mimePart = $this->transmissionService->getEncryptMimePart($localMessage, $to, $cc, $bcc, $account, $mimePart);
 		} catch (ServiceException $e) {
-			$this->logger->error($e->getMessage(), ['exception' => $e]);
+			$this->logger->log(
+				$localMessage->getStatus() === $previousStatus ? LogLevel::INFO : LogLevel::ERROR,
+				$e->getMessage(),
+				['exception' => $e],
+			);
 			return;
 		}
 
@@ -165,19 +172,38 @@ class MailTransmission implements IMailTransmission {
 			]));
 			$localMessage->setStatus(LocalMessage::STATUS_RAW);
 		} catch (Horde_Mime_Exception $e) {
-			if ($e->getPrevious() instanceof Horde_Smtp_Exception) {
-				/** @var Horde_Smtp_Exception $previousException */
-				$previousException = $e->getPrevious();
-				$this->logger->error('SMTP error: ' . $e->getMessage(), [
-					'exception' => $e,
-					'smtpErrorCode' => $previousException->getSmtpCode(),
-				]);
-			} else {
-				$this->logger->error($e->getMessage(), ['exception' => $e]);
+			$smtpException = $this->findSmtpException($e);
+			$logMessage = $e->getMessage();
+			$context = [
+				'exception' => $e,
+				'accountId' => $account->getId(),
+				'localMessageId' => $localMessage->getId(),
+			];
+			if ($smtpException !== null) {
+				$logMessage = 'SMTP error: ' . $logMessage;
+				$context['smtpErrorCode'] = $smtpException->getSmtpCode();
 			}
+
 			if (in_array($e->getCode(), self::RETRIABLE_CODES, true)) {
+				$this->logger->log(
+					$previousStatus === LocalMessage::STATUS_SMPT_SEND_FAIL ? LogLevel::INFO : LogLevel::WARNING,
+					$logMessage,
+					$context,
+				);
 				$localMessage->setStatus(LocalMessage::STATUS_SMPT_SEND_FAIL);
 				return;
+			}
+
+			$this->logger->error($logMessage, $context);
+
+			if ($smtpException instanceof Horde_Smtp_Exception_Recipients && $smtpException->permanent) {
+				$rejectedRecipients = [];
+				foreach ($smtpException->recipients as $recipient) {
+					if (is_string($recipient)) {
+						$rejectedRecipients[] = $recipient;
+					}
+				}
+				$localMessage->setRejectedRecipients($rejectedRecipients);
 			}
 
 			try {
@@ -254,6 +280,15 @@ class MailTransmission implements IMailTransmission {
 		$perfLogger->step('emit post local draft save event');
 
 		$perfLogger->end();
+	}
+
+	private function findSmtpException(Throwable $e): ?Horde_Smtp_Exception {
+		for ($previous = $e->getPrevious(); $previous !== null; $previous = $previous->getPrevious()) {
+			if ($previous instanceof Horde_Smtp_Exception) {
+				return $previous;
+			}
+		}
+		return null;
 	}
 
 	private function buildMimePart(Account $account, LocalMessage $message, bool $isPgpMime): Horde_Mime_Part {

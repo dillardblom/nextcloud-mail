@@ -118,4 +118,78 @@ describe('AccountForm', () => {
 		expect(view.vm.manualConfig.smtpSslMode).toBe('ssl')
 		expect(view.vm.manualConfig.smtpPassword).toBe('secret')
 	})
+
+	describe('SMTP user of an OAuth account', () => {
+		beforeEach(() => {
+			view.vm.manualConfig.imapHost = 'imap.gmail.com'
+			view.vm.manualConfig.smtpUser = 'tom@tom.turbo'
+		})
+
+		it('follows a changed email address', async () => {
+			view.vm.emailAddress = 'tom@turbo.example'
+			await view.vm.$nextTick()
+
+			expect(view.vm.manualConfig.smtpUser).toBe('tom@turbo.example')
+		})
+
+		it('keeps an explicitly set value when the email address changes', async () => {
+			view.vm.manualConfig.smtpUser = 'delegate@tom.turbo'
+
+			view.vm.emailAddress = 'tom@turbo.example'
+			await view.vm.$nextTick()
+
+			expect(view.vm.manualConfig.smtpUser).toBe('delegate@tom.turbo')
+		})
+
+		it('is not overwritten by the IMAP user', () => {
+			view.vm.manualConfig.imapUser = 'tom'
+
+			view.vm.syncCredentials()
+
+			expect(view.vm.manualConfig.smtpUser).toBe('tom@tom.turbo')
+		})
+	})
+
+	it('copies the IMAP user to the SMTP user of a password account', () => {
+		view.vm.manualConfig.imapHost = 'imap.tom.turbo'
+		view.vm.manualConfig.imapUser = 'tom'
+
+		view.vm.syncCredentials()
+
+		expect(view.vm.manualConfig.smtpUser).toBe('tom')
+	})
+
+	it('prefills a missing SMTP user with the email address', async () => {
+		view.vm.manualConfig.smtpUser = null
+
+		view.vm.mode = 'manual'
+		await view.vm.$nextTick()
+
+		expect(view.vm.manualConfig.smtpUser).toBe('tom@tom.turbo')
+	})
+
+	it.each([
+		[{ error: 'AUTHENTICATION_WRONG_PASSWORD', service: 'SMTP' }, 'SMTP username or password is wrong'],
+		[{ error: 'CONNECTION_ERROR', service: 'IMAP' }, 'IMAP server is not reachable'],
+		[{ error: 'AUTHENTICATION_DENIED', service: 'IMAP' }, 'IMAP server denied authentication'],
+		[{ error: 'ACCOUNT_EXISTS' }, 'Account already exists'],
+		[{}, 'There was an error while setting up your account'],
+	])('names why the account %o could not be saved', async (data, feedback) => {
+		view.vm.mode = 'manual'
+		Object.assign(view.vm.manualConfig, {
+			imapHost: 'imap.tom.turbo',
+			imapPort: 993,
+			imapUser: 'tom',
+			imapPassword: 'secret',
+			smtpHost: 'smtp.tom.turbo',
+			smtpPort: 465,
+			smtpUser: 'tom',
+			smtpPassword: 'secret',
+		})
+		vi.spyOn(store, 'startAccountSetup').mockRejectedValue({ data })
+
+		await view.vm.onSubmit()
+
+		expect(view.vm.feedback).toBe(feedback)
+	})
 })

@@ -11,7 +11,7 @@
 						v-if="isAtLeastOneSelectedUnread"
 						variant="tertiary"
 						:title="n('mail', 'Mark {number} read', 'Mark {number} read', selection.length, { number: selection.length })"
-						@click.prevent="markSelectedRead">
+						@click.prevent="markSelectedSeen(true)">
 						<EmailRead :size="20" />
 					</NcButton>
 
@@ -19,7 +19,7 @@
 						v-if="isAtLeastOneSelectedRead"
 						variant="tertiary"
 						:title="n('mail', 'Mark {number} unread', 'Mark {number} unread', selection.length, { number: selection.length })"
-						@click.prevent="markSelectedUnread">
+						@click.prevent="markSelectedSeen(false)">
 						<EmailUnread :size="20" />
 					</NcButton>
 
@@ -345,11 +345,11 @@ export default {
 		},
 
 		isAtLeastOneSelectedRead() {
-			return this.selectedEnvelopes.some((env) => env.flags.seen === true)
+			return this.selectedEnvelopes.some((env) => !this.mainStore.isEnvelopeUnread(env))
 		},
 
 		isAtLeastOneSelectedUnread() {
-			return this.selectedEnvelopes.some((env) => env.flags.seen === false)
+			return this.selectedEnvelopes.some((env) => this.mainStore.isEnvelopeUnread(env))
 		},
 
 		isAtLeastOneSelectedImportant() {
@@ -373,14 +373,14 @@ export default {
 		isAtLeastOneSelectedJunk() {
 			// returns true if at least one selected message is marked as junk
 			return this.selectedEnvelopes.some((env) => {
-				return env.flags.$junk
+				return this.mainStore.isEnvelopeJunk(env)
 			})
 		},
 
 		isAtLeastOneSelectedNotJunk() {
 			// returns true if at least one selected message is not marked as not junk
 			return this.selectedEnvelopes.some((env) => {
-				return !env.flags.$junk
+				return !this.mainStore.isEnvelopeJunk(env)
 			})
 		},
 
@@ -449,24 +449,15 @@ export default {
 			return this.selection.includes(idx)
 		},
 
-		markSelectedRead() {
-			this.selectedEnvelopes.forEach((envelope) => {
-				this.mainStore.toggleEnvelopeSeen({
-					envelope,
-					seen: true,
-				})
-			})
+		async markSelectedSeen(seen) {
+			const selected = [...this.selectedEnvelopes]
 			this.unselectAll()
-		},
-
-		markSelectedUnread() {
-			this.selectedEnvelopes.forEach((envelope) => {
-				this.mainStore.toggleEnvelopeSeen({
-					envelope,
-					seen: false,
-				})
-			})
-			this.unselectAll()
+			const results = await Promise.allSettled(selected.map((envelope) => this.mainStore.setThreadSeen({ envelope, seen })))
+			const failed = results.filter((result) => result.status === 'rejected')
+			failed.forEach(({ reason }) => logger.error('could not change the read state of a selected message', { error: reason }))
+			if (failed.length > 0) {
+				showError(t('mail', 'Could not change the read state'))
+			}
 		},
 
 		markSelectionImportant() {
@@ -491,7 +482,7 @@ export default {
 
 		async markSelectionJunk() {
 			for (const envelope of this.selectedEnvelopes) {
-				if (!envelope.flags.$junk) {
+				if (!this.mainStore.isEnvelopeJunk(envelope)) {
 					await this.mainStore.toggleEnvelopeJunk({
 						envelope,
 						removeEnvelope: await this.mainStore.moveEnvelopeToJunk(envelope),
@@ -503,7 +494,7 @@ export default {
 
 		async markSelectionNotJunk() {
 			for (const envelope of this.selectedEnvelopes) {
-				if (envelope.flags.$junk) {
+				if (this.mainStore.isEnvelopeJunk(envelope)) {
 					await this.mainStore.toggleEnvelopeJunk({
 						envelope,
 						removeEnvelope: await this.mainStore.moveEnvelopeToJunk(envelope),

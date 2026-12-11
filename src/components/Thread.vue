@@ -66,6 +66,7 @@ import {
 	waitForImages,
 } from '../util/printMessage.ts'
 import { isDialogOpen, isEditableTarget, isReplyShortcut, replyKey } from '../util/replyShortcut.js'
+import { hiddenCopies } from '../util/thread.js'
 import { wait } from '../util/wait.js'
 
 /**
@@ -118,7 +119,7 @@ export default {
 			return parseInt(this.$route.params.threadId, 10)
 		},
 
-		thread() {
+		threadEnvelopes() {
 			const envelope = this.mainStore.getEnvelope(this.threadId)
 			if (envelope === undefined) {
 				return []
@@ -159,6 +160,19 @@ export default {
 			} else {
 				return envelopes.filter((envelope) => !mailboxesToIgnore.includes(envelope.mailboxId))
 			}
+		},
+
+		hiddenEnvelopes() {
+			const envelope = this.mainStore.getEnvelope(this.threadId)
+			if (envelope === undefined || this.mailboxRank(envelope) !== 0) {
+				return []
+			}
+			return hiddenCopies(this.threadEnvelopes, (candidate) => this.mailboxRank(candidate))
+		},
+
+		thread() {
+			const hidden = this.hiddenEnvelopes
+			return this.threadEnvelopes.filter((envelope) => !hidden.includes(envelope))
 		},
 
 		threadSubject() {
@@ -268,6 +282,23 @@ export default {
 				this.expandedThreads = this.expandedThreads.filter((id) => id !== threadId)
 				this.fetchThread()
 			}
+		},
+
+		mailboxRank(envelope) {
+			const mailbox = this.mainStore.getMailbox(envelope.mailboxId)
+			const account = this.mainStore.getAccount(envelope.accountId)
+			const excluded = ['trash', 'junk'].includes(mailbox?.specialRole)
+				|| [account?.trashMailboxId, account?.junkMailboxId].includes(envelope.mailboxId)
+			if (excluded) {
+				return null
+			}
+			if (mailbox?.specialUse?.includes('all')) {
+				return 1
+			}
+			if (mailbox?.specialUse?.includes('flagged')) {
+				return 2
+			}
+			return 0
 		},
 
 		async resetThread() {
@@ -409,14 +440,27 @@ export default {
 			})
 
 			// Expanding a message loads it from the backend, and only a rendered
-			// message can be printed. Give up eventually so that one message
-			// failing to load doesn't hold the print back for good.
+			// message can be printed.
+			if (await this.waitInThread(() => this.threadPrintable())) {
+				await this.printMessages(this.expandedIndices)
+			}
+		},
+
+		/**
+		 * Wait for the messages to be ready for a print. Gives up eventually so
+		 * that one message failing to load doesn't hold the print back for good.
+		 *
+		 * @param {() => boolean} isReady whether the wait is over
+		 * @return {Promise<boolean>} whether the thread is still the open one
+		 */
+		async waitInThread(isReady) {
+			const threadId = this.threadId
 			const deadline = Date.now() + THREAD_RENDER_TIMEOUT
-			while (!this.threadPrintable() && Date.now() < deadline) {
+			while (this.threadId === threadId && !isReady() && Date.now() < deadline) {
 				await wait(THREAD_RENDER_POLL_INTERVAL)
 			}
 
-			await this.printMessages(this.expandedIndices)
+			return this.threadId === threadId
 		},
 
 		/**
@@ -435,7 +479,23 @@ export default {
 		},
 
 		async print(threadIndex) {
-			await this.printMessages([threadIndex])
+			const { databaseId } = this.thread[threadIndex]
+			if (!await this.waitInThread(() => !this.findEnvelopeComponent(databaseId)?.settling)) {
+				return
+			}
+
+			// The message can have moved or gone meanwhile
+			const index = this.thread.findIndex((envelope) => envelope.databaseId === databaseId)
+			if (index !== -1) {
+				await this.printMessages([index])
+			}
+		},
+
+		// Looked up by envelope rather than by index: a `ref` in a `v-for`
+		// collects the components as they render, in an order Vue does not
+		// promise to be the one of the source array.
+		findEnvelopeComponent(databaseId) {
+			return this.$refs.envelopeRefs?.find((component) => component.envelope?.databaseId === databaseId)
 		},
 
 		/**
@@ -546,10 +606,7 @@ export default {
 		 */
 		appendPrintMessage(parent, index) {
 			const envelope = this.thread[index]
-			// Looked up by envelope rather than by index: a `ref` in a `v-for`
-			// collects the components as they render, in an order Vue does not
-			// promise to be the one of the source array.
-			const envelopeComponent = this.$refs.envelopeRefs?.find((component) => component.envelope?.databaseId === envelope?.databaseId)
+			const envelopeComponent = this.findEnvelopeComponent(envelope?.databaseId)
 			if (!envelope || !envelopeComponent) {
 				return
 			}

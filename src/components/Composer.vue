@@ -329,7 +329,8 @@
 			:bus="bus"
 			:account-id="selectedAlias.id"
 			:upload-size-limit="attachmentSizeLimit"
-			@upload="$emit('upload-attachment', $event, getMessageData())" />
+			@upload="$emit('upload-attachment', $event, getMessageData())"
+			@update:sharingLinks="sharingLinks = $event" />
 		<div class="composer-actions-right composer-actions">
 			<div class="composer-actions--primary-actions">
 				<p class="composer-actions-draft-status">
@@ -381,7 +382,8 @@
 
 				<NcActions :open.sync="isAddAttachmentsOpen">
 					<template #icon>
-						<Paperclip :size="20" />
+						<NcLoadingIcon v-if="sharingLinks" :size="20" />
+						<Paperclip v-else :size="20" />
 					</template>
 					<NcActionButton :close-after-click="true" @click="onAddLocalAttachment">
 						<template #icon>
@@ -557,7 +559,7 @@
 import { showError, showWarning } from '@nextcloud/dialogs'
 import { getCanonicalLocale, getFirstDay, getLocale, t } from '@nextcloud/l10n'
 import moment from '@nextcloud/moment'
-import { NcActionButton, NcActionCheckbox, NcActionInput, NcActionRadio, NcActions, NcButton, NcIconSvgWrapper, NcListItemIcon, NcSelect } from '@nextcloud/vue'
+import { NcActionButton, NcActionCheckbox, NcActionInput, NcActionRadio, NcActions, NcButton, NcIconSvgWrapper, NcListItemIcon, NcLoadingIcon, NcSelect } from '@nextcloud/vue'
 import debouncePromise from 'debounce-promise'
 import debounce from 'lodash/fp/debounce.js'
 import trimStart from 'lodash/fp/trimCharsStart.js'
@@ -619,6 +621,7 @@ export default {
 		IconLinkPicker,
 		NcSelect,
 		NcIconSvgWrapper,
+		NcLoadingIcon,
 		Paperclip,
 		TextEditor,
 		NcListItemIcon,
@@ -784,6 +787,7 @@ export default {
 
 		return {
 			sending: false,
+			sharingLinks: false,
 			textBlockSvg,
 			showCC: this.cc.length > 0,
 			showBCC: this.bcc.length > 0,
@@ -1948,7 +1952,6 @@ export default {
 	flex-wrap: wrap;
 	align-items: flex-start;
 	padding: 0 calc(var(--default-grid-baseline) * 2);
-	min-height: calc(var(--default-clickable-area) + calc(var(--default-grid-baseline) * 2));
 
 	&.mail-account {
 		border-top: none;
@@ -1969,7 +1972,6 @@ export default {
 		display: flex;
 		align-items: flex-start;
 		justify-content: space-between;
-		padding: calc(var(--default-grid-baseline) * 1.5) 0;
 
 		button {
 			margin-top: 0;
@@ -2046,7 +2048,7 @@ export default {
 .bcc-label {
 	width: calc(var(--default-grid-baseline) * 12);
 	flex-shrink: 0;
-	padding-top: calc(var(--default-grid-baseline) * 4 + 1px);
+	padding-top: calc(var(--default-grid-baseline) * 3);
 	color: var(--color-text-maxcontrast);
 	white-space: nowrap;
 	overflow: hidden;

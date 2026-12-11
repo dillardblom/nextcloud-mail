@@ -37,7 +37,7 @@
 				v-model="autoConfig.password"
 				:disabled="loading"
 				type="password"
-				:label="t('mail', 'Password')"
+				:label="optionalPasswordPlaceholder(t('mail', 'Password'))"
 				:required="!hasPasswordAlternatives"
 				@change="clearFeedback" />
 			<NcCheckboxRadioSwitch
@@ -142,7 +142,7 @@
 				id="man-imap-password"
 				v-model="manualConfig.imapPassword"
 				type="password"
-				:label="t('mail', 'IMAP Password')"
+				:label="optionalPasswordPlaceholder(t('mail', 'IMAP Password'))"
 				:disabled="loading"
 				required
 				@change="syncCredentials" />
@@ -212,6 +212,7 @@
 				id="man-smtp-user"
 				v-model="manualConfig.smtpUser"
 				:label="t('mail', 'SMTP User')"
+				:helper-text="useOauth ? t('mail', 'The account you sign in with. For a shared mailbox, enter your own email address.') : ''"
 				type="text"
 				:placeholder="t('mail', 'SMTP User')"
 				:disabled="loading"
@@ -221,7 +222,7 @@
 				v-if="!useOauth"
 				id="man-smtp-password"
 				v-model="manualConfig.smtpPassword"
-				:label="t('mail', 'SMTP Password')"
+				:label="optionalPasswordPlaceholder(t('mail', 'SMTP Password'))"
 				type="password"
 				:disabled="loading"
 				required
@@ -291,6 +292,7 @@ import {
 } from '../service/AutoConfigService.js'
 import { generateOauthState } from '../service/OauthStateService.js'
 import useMainStore from '../store/mainStore.js'
+import { connectionErrorMessage } from '../util/account.js'
 
 export default {
 	name: 'AccountForm',
@@ -382,9 +384,12 @@ export default {
 				return this.loading
 			}
 
-			return !this.emailAddress || !this.isValidEmail(this.emailAddress)
-				|| (!this.googleOauthUrl && !this.autoConfig.password)
-				|| (!this.microsoftOauthUrl && !this.autoConfig.password)
+			let requiresPassword = false
+			if (this.isSetup) {
+				requiresPassword = !this.autoConfig.password && !this.googleOauthUrl && !this.microsoftOauthUrl
+			}
+
+			return !this.emailAddress || !this.isValidEmail(this.emailAddress) || requiresPassword
 		},
 
 		isDisabledManual() {
@@ -396,11 +401,15 @@ export default {
 				return this.loading
 			}
 
+			let requiresPassword = false
+			if (this.isSetup) {
+				requiresPassword = !this.useOauth && (!this.manualConfig.imapPassword || !this.manualConfig.smtpPassword)
+			}
+
 			return !this.emailAddress || !this.isValidEmail(this.emailAddress)
-				|| !this.manualConfig.imapHost || !this.manualConfig.imapPort
-				|| !this.manualConfig.imapUser || (!this.useOauth && !this.manualConfig.imapPassword)
-				|| !this.manualConfig.smtpHost || !this.manualConfig.smtpPort
-				|| !this.manualConfig.smtpUser || (!this.useOauth && !this.manualConfig.smtpPassword)
+				|| !this.manualConfig.imapHost || !this.manualConfig.imapPort || !this.manualConfig.imapUser
+				|| !this.manualConfig.smtpHost || !this.manualConfig.smtpPort || !this.manualConfig.smtpUser
+				|| requiresPassword
 		},
 
 		isGoogleAccount() {
@@ -455,13 +464,19 @@ export default {
 				}
 
 				// SMTP
-				if (this.manualConfig.smtpUser === '') {
+				if (!this.manualConfig.smtpUser) {
 					this.manualConfig.smtpUser = this.emailAddress
 				}
 				if (this.manualConfig.smtpPassword === '') {
 					this.manualConfig.smtpPassword = this.autoConfig.password
 				}
 			},
+		},
+
+		emailAddress(newEmail, oldEmail) {
+			if (this.useOauth && this.manualConfig.smtpUser === oldEmail) {
+				this.manualConfig.smtpUser = newEmail
+			}
 		},
 	},
 
@@ -498,10 +513,20 @@ export default {
 			this.feedback = null
 		},
 
+		optionalPasswordPlaceholder(fallback) {
+			if (this.isSetup) {
+				return fallback
+			} else {
+				return t('mail', 'Leave blank to not change password')
+			}
+		},
+
 		syncCredentials() {
 			if (this.manualConfig.syncSmtpCredentials) {
 				this.manualConfig.smtpHost = this.manualConfig.imapHost
-				this.manualConfig.smtpUser = this.manualConfig.imapUser
+				if (!this.useOauth) {
+					this.manualConfig.smtpUser = this.manualConfig.imapUser
+				}
 				this.manualConfig.smtpPassword = this.manualConfig.imapPassword
 			}
 
@@ -617,7 +642,7 @@ export default {
 						return
 					}
 				}
-				if (!this.useOauth) {
+				if (!this.useOauth && this.isSetup) {
 					if (this.mode === 'auto' && this.autoConfig.password === '') {
 						this.feedback = t('mail', 'Password required')
 						return
@@ -640,6 +665,13 @@ export default {
 				if (this.useOauth) {
 					delete data.imapPassword
 					delete data.smtpPassword
+				} else if (!this.isSetup) {
+					if (data.imapPassword === '') {
+						delete data.imapPassword
+					}
+					if (data.smtpPassword === '') {
+						delete data.smtpPassword
+					}
 				}
 				if (!this.account) {
 					const account = await this.mainStore.startAccountSetup(data)
@@ -704,44 +736,16 @@ export default {
 			} catch (error) {
 				logger.error('could not save account details', { error })
 
-				if (error.data?.error === 'CONNECTION_ERROR') {
-					if (error.data.service === 'IMAP') {
-						this.feedback = t('mail', 'IMAP server is not reachable')
-					} else if (error.data.service === 'SMTP') {
-						this.feedback = t('mail', 'SMTP server is not reachable')
-					}
-				} else if (error.data?.error === 'ACCOUNT_EXISTS') {
+				if (error.data?.error === 'ACCOUNT_EXISTS') {
 					this.feedback = t('mail', 'Account already exists')
-				} else if (error.data?.error === 'AUTHENTICATION_WRONG_PASSWORD') {
-					if (error.data.service === 'IMAP') {
-						this.feedback = t('mail', 'IMAP username or password is wrong')
-					} else if (error.data.service === 'SMTP') {
-						this.feedback = t('mail', 'SMTP username or password is wrong')
-					}
-				} else if (error.data?.error === 'AUTHENTICATION_DENIED') {
-					if (error.data.service === 'IMAP') {
-						this.feedback = t('mail', 'IMAP server denied authentication')
-					} else if (error.data.service === 'SMTP') {
-						this.feedback = t('mail', 'SMTP server denied authentication')
-					}
-				} else if (error.data?.error === 'AUTHENTICATION') {
-					if (error.data.service === 'IMAP') {
-						this.feedback = t('mail', 'IMAP authentication error')
-					} else if (error.data.service === 'SMTP') {
-						this.feedback = t('mail', 'SMTP authentication error')
-					}
+				} else if (['IMAP', 'SMTP'].includes(error.data?.service)) {
+					this.feedback = connectionErrorMessage(error.data.error, error.data.service)
+				} else if (error.message === CONSENT_ABORTED) {
+					this.feedback = t('mail', 'Authorization pop-up closed')
+				} else if (error.response?.status === 429) {
+					this.feedback = t('mail', 'Configuration discovery temporarily not available. Please try again later.')
 				} else {
-					if (error.data?.service === 'IMAP') {
-						this.feedback = t('mail', 'IMAP connection failed')
-					} else if (error.data?.service === 'SMTP') {
-						this.feedback = t('mail', 'SMTP connection failed')
-					} else if (error.message === CONSENT_ABORTED) {
-						this.feedback = t('mail', 'Authorization pop-up closed')
-					} else if (error.response?.status === 429) {
-						this.feedback = t('mail', 'Configuration discovery temporarily not available. Please try again later.')
-					} else {
-						this.feedback = t('mail', 'There was an error while setting up your account')
-					}
+					this.feedback = t('mail', 'There was an error while setting up your account')
 				}
 			} finally {
 				this.loading = false

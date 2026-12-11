@@ -140,6 +140,7 @@ export default {
 			endReached: false,
 			syncedMailboxes: new Set(),
 			skipListTransition: false,
+			loadId: 0,
 		}
 	},
 
@@ -147,6 +148,11 @@ export default {
 		...mapStores(useMainStore),
 		sortOrder() {
 			return this.mainStore.getPreference('sort-order', 'newest')
+		},
+
+		hasConnectionError() {
+			const accounts = this.account.isUnified ? this.mainStore.getAccounts : [this.account]
+			return accounts.some((account) => account.error && account.mailboxes.length > 0)
 		},
 
 		envelopes() {
@@ -230,6 +236,9 @@ export default {
 
 	async mounted() {
 		if (this.mainStore.hasFetchedInitialEnvelopes) {
+			if (this.envelopes.length === 0) {
+				await this.loadCachedEnvelopes()
+			}
 			return
 		}
 
@@ -243,7 +252,10 @@ export default {
 			return
 		}
 
-		await this.prefetchOtherMailboxes()
+		// The prefetch logs in for every folder
+		if (!this.hasConnectionError) {
+			await this.prefetchOtherMailboxes()
+		}
 
 		this.mainStore.setHasFetchedInitialEnvelopesMutation(true)
 	},
@@ -276,6 +288,7 @@ export default {
 		},
 
 		async loadEnvelopes() {
+			this.loadId++
 			logger.debug(`Fetching envelopes for folder ${this.mailbox.databaseId} (${this.searchQuery})`, this.mailbox)
 			// Only the latest folder/search/sort request may update the list state
 			this.envelopesAbortController?.abort()
@@ -347,6 +360,24 @@ export default {
 			}
 		},
 
+		async loadCachedEnvelopes() {
+			const loadId = ++this.loadId
+			this.loadingEnvelopes = true
+			try {
+				await this.mainStore.fetchEnvelopes({
+					mailboxId: this.mailbox.databaseId,
+					query: this.searchQuery,
+					limit: this.initialPageSize,
+				})
+			} catch (error) {
+				logger.info('Could not load the cached messages of a list that mounted later, waiting for the next sync', { error })
+			} finally {
+				if (loadId === this.loadId) {
+					this.loadingEnvelopes = false
+				}
+			}
+		},
+
 		async loadMore() {
 			if (!this.hasMessages || this.loadingEnvelopes || this.loadingMore || this.endReached || this.error) {
 				return
@@ -360,6 +391,7 @@ export default {
 
 			logger.debug('fetching next envelope page')
 			this.loadingMore = true
+			this.skipListTransition = true
 
 			try {
 				const envelopes = await this.mainStore.fetchNextEnvelopePage({
@@ -374,6 +406,9 @@ export default {
 				logger.error('could not fetch next envelope page', { error })
 			} finally {
 				this.loadingMore = false
+				this.$nextTick(() => {
+					this.skipListTransition = false
+				})
 			}
 		},
 
@@ -424,6 +459,11 @@ export default {
 			return mailboxHasRights(this.mailbox, 'te')
 		},
 
+		scrollEnvelopeIntoView(id) {
+			this.$el.querySelector(`[data-envelope-id="${id}"]`)
+				?.scrollIntoView({ block: 'nearest', container: 'nearest' })
+		},
+
 		async handleShortcut(e) {
 			const envelopes = this.envelopes
 			const currentId = parseInt(this.$route.params.threadId, 10)
@@ -467,6 +507,7 @@ export default {
 							threadId: next.databaseId,
 						},
 					})
+					this.scrollEnvelopeIntoView(next.databaseId)
 					break
 				case 'del':
 					if (!this.hasDeleteAcl()) {
@@ -577,7 +618,7 @@ export default {
 
 					logger.debug('marking as seen/unseen', { env })
 					try {
-						await this.mainStore.toggleEnvelopeSeen({ envelope: env })
+						await this.mainStore.setThreadSeen({ envelope: env })
 					} catch (error) {
 						logger.error('could not mark envelope as seen/unseen via shortkey', {
 							env,
@@ -599,11 +640,15 @@ export default {
 
 			this.refreshing = true
 			try {
-				await this.mainStore.syncEnvelopes({
+				const newMessages = await this.mainStore.syncEnvelopes({
 					mailboxId: this.mailbox.databaseId,
 					query: this.searchQuery,
 					init,
 				})
+				// A sync can replace the list with its first page, which only loadMore can complete
+				if ([newMessages].flat(Infinity).some(Boolean)) {
+					this.endReached = false
+				}
 			} catch (error) {
 				matchError(error, {
 					[MailboxLockedError.getName()](error) {

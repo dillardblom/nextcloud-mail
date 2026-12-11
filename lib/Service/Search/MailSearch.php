@@ -78,7 +78,8 @@ class MailSearch implements IMailSearch {
 		?int $cursor,
 		?int $limit,
 		?string $userId,
-		?string $view): array {
+		?string $view,
+		bool $matchUnreadThreads = false): array {
 		if ($mailbox->hasLocks($this->timeFactory->getTime())) {
 			throw MailboxLockedException::from($mailbox);
 		}
@@ -105,13 +106,18 @@ class MailSearch implements IMailSearch {
 		if ($query->getAllMailboxes()) {
 			$messages = $this->findMessagesInAllMailboxes($account, $mailbox, $query, $sortOrder, $limit, $userId);
 		} else {
+			$messages = $this->messageMapper->findByIds($account->getUserId(),
+				$this->getIdsLocally($account, $mailbox, $query, $sortOrder, $limit, $matchUnreadThreads),
+				$sortOrder,
+			);
+			if ($query->getThreaded() && $matchUnreadThreads) {
+				$messages = $this->messageMapper->findThreadUnreadState($messages);
+			}
+
 			$messages = $this->previewEnhancer->process(
 				$account,
 				$mailbox,
-				$this->messageMapper->findByIds($account->getUserId(),
-					$this->getIdsLocally($account, $mailbox, $query, $sortOrder, $limit),
-					$sortOrder,
-				),
+				$messages,
 				true,
 				$userId
 			);
@@ -150,9 +156,9 @@ class MailSearch implements IMailSearch {
 	 *
 	 * @throws ServiceException
 	 */
-	private function getIdsLocally(Account $account, Mailbox $mailbox, SearchQuery $query, string $sortOrder, ?int $limit): array {
+	private function getIdsLocally(Account $account, Mailbox $mailbox, SearchQuery $query, string $sortOrder, ?int $limit, bool $matchUnreadThreads): array {
 		if (empty($query->getBodies())) {
-			return $this->messageMapper->findIdsByQuery($mailbox, $query, $sortOrder, $limit);
+			return $this->messageMapper->findIdsByQuery($mailbox, $query, $sortOrder, $limit, matchUnreadThreads: $matchUnreadThreads);
 		}
 
 		$fromImap = $this->imapSearchProvider->findMatches(
@@ -160,7 +166,7 @@ class MailSearch implements IMailSearch {
 			$mailbox,
 			$query
 		);
-		return $this->messageMapper->findIdsByQuery($mailbox, $query, $sortOrder, $limit, $fromImap);
+		return $this->messageMapper->findIdsByQuery($mailbox, $query, $sortOrder, $limit, $fromImap, matchUnreadThreads: $matchUnreadThreads);
 	}
 
 	/**

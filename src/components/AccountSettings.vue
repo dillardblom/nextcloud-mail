@@ -111,7 +111,7 @@
 			<SieveDisabledHint v-else />
 		</NcAppSettingsSection>
 		<NcAppSettingsSection
-			v-if="account && !account.provisioningId && !account.isDelegated"
+			v-if="showServerSettings"
 			id="mail-server"
 			key="mail-server"
 			ref="mail-server"
@@ -173,6 +173,7 @@ import SieveFilterForm from './SieveFilterForm.vue'
 import TrashRetentionSettings from './TrashRetentionSettings.vue'
 import logger from '../logger.js'
 import useMainStore from '../store/mainStore.js'
+import { hasServerSettings } from '../util/account.js'
 
 export default {
 	name: 'AccountSettings',
@@ -231,6 +232,10 @@ export default {
 
 	computed: {
 		...mapStores(useMainStore),
+		showServerSettings() {
+			return !!this.account && hasServerSettings(this.account)
+		},
+
 		displayName() {
 			return this.account.name
 		},

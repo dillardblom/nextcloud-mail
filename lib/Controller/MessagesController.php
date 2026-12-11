@@ -19,7 +19,6 @@ use OCA\Mail\Contracts\IMailSearch;
 use OCA\Mail\Contracts\IMailTransmission;
 use OCA\Mail\Contracts\ITrustedSenderService;
 use OCA\Mail\Contracts\IUserPreferences;
-use OCA\Mail\Db\Message;
 use OCA\Mail\Exception\ClientException;
 use OCA\Mail\Exception\ServiceException;
 use OCA\Mail\Http\AttachmentDownloadResponse;
@@ -150,7 +149,8 @@ class MessagesController extends Controller {
 			$cursor,
 			$limit,
 			$effectiveUserId,
-			$view
+			$view,
+			true
 		);
 
 		$response = new JSONResponse($messages);
@@ -245,7 +245,6 @@ class MessagesController extends Controller {
 		$json['accountId'] = $account->getId();
 		$json['mailboxId'] = $mailbox->getId();
 		$json['databaseId'] = $message->getId();
-		$json['isSenderTrusted'] = $this->isSenderTrusted($message);
 		$scan = null;
 		if ($json['attachments'] !== [] || $json['inlineAttachments'] !== []) {
 			$scan = $this->messageScanService->getVerdict($account, $mailbox, $message);
@@ -329,23 +328,25 @@ class MessagesController extends Controller {
 		return $response;
 	}
 
-	private function isSenderTrusted(Message $message): bool {
+	/**
+	 * Not part of the body, which browsers cache while the trusted senders change
+	 *
+	 * @throws ClientException
+	 */
+	#[NoAdminRequired]
+	#[TrapError]
+	public function getSenderTrust(int $id): JSONResponse {
 		if ($this->userId === null) {
-			return false;
+			return new JSONResponse([], Http::STATUS_UNAUTHORIZED);
 		}
-		$from = $message->getFrom();
-		$first = $from->first();
-		if ($first === null) {
-			return false;
+		try {
+			$effectiveUserId = $this->delegationService->resolveMessageUserId($id, $this->userId);
+			$message = $this->mailManager->getMessage($effectiveUserId, $id);
+		} catch (DoesNotExistException $e) {
+			return new JSONResponse([], Http::STATUS_FORBIDDEN);
 		}
-		$email = $first->getEmail();
-		if ($email === null) {
-			return false;
-		}
-		return $this->trustedSenderService->isTrusted(
-			$this->userId,
-			$email
-		);
+
+		return new JSONResponse(['trusted' => $this->trustedSenderService->isSenderTrusted($this->userId, $message)]);
 	}
 
 	/**

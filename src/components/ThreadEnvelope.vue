@@ -48,10 +48,10 @@
 					:data-starred="envelope.flags.flagged ? 'true' : 'false'"
 					@click.prevent="hasWriteAcl ? onToggleFlagged() : false" />
 				<JunkIcon
-					v-if="envelope.flags.$junk"
+					v-if="isJunk"
 					:size="18"
 					class="app-content-list-item-star junk-icon-style"
-					:data-starred="envelope.flags.$junk ? 'true' : 'false'"
+					:data-starred="isJunk ? 'true' : 'false'"
 					@click.prevent="hasWriteAcl ? onToggleJunk() : false" />
 			</div>
 
@@ -350,6 +350,7 @@
 			:smart-replies="showFollowUpHeader || !enabledFreePrompt ? [] : smartReplies"
 			:reply-button-label="replyButtonLabel"
 			@load="onMessageLoaded"
+			@settled="settling = false"
 			@print-shortcut="$emit('print-shortcut')"
 			@reply-shortcut="$emit('reply-shortcut')"
 			@translate="onOpenTranslationModal"
@@ -542,6 +543,7 @@ export default {
 		return {
 			isDarkTheme: useIsDarkTheme(),
 			loading: Loading.Done,
+			settling: false,
 			showRecipients: false,
 			showListUnsubscribeConfirmation: false,
 			error: undefined,
@@ -584,6 +586,10 @@ export default {
 			return !!(this.envelope.to?.length || this.envelope.cc?.length || this.envelope.bcc?.length)
 		},
 
+		isJunk() {
+			return this.mainStore.isEnvelopeJunk(this.envelope)
+		},
+
 		inlineMenuSize() {
 			const { envelope } = this.$refs
 			const envelopeWidth = (envelope && envelope.clientWidth) || 250
@@ -603,12 +609,13 @@ export default {
 		/**
 		 * Whether this message is rendered and can therefore be printed. The
 		 * message body is only in the DOM once the message itself has been
-		 * fetched and its loading state has settled.
+		 * fetched and its loading state has settled, and shows the images of a
+		 * trusted sender only once the sender was checked.
 		 *
 		 * @return {boolean}
 		 */
 		printable() {
-			return this.loading === Loading.Done && this.message !== undefined
+			return this.loading === Loading.Done && this.message !== undefined && !this.settling
 		},
 
 		senderEmailColor() {
@@ -800,6 +807,7 @@ export default {
 				this.fetchMessage()
 			} else {
 				this.message = undefined
+				this.settling = false
 				this.loading = Loading.Done
 				this.showRecipients = false
 			}
@@ -861,6 +869,7 @@ export default {
 				this.loadingBodyTimeout = undefined
 			}
 
+			this.settling = true
 			this.loading = Loading.Done
 		},
 

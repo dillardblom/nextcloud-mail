@@ -820,12 +820,12 @@ class MessageMapper {
 
 		$contentType = $mimeHeaders['content-type'];
 		if ($contentType instanceof Horde_Mime_Headers_ContentParam_ContentType) {
-			if (str_contains($contentType->value_single, 'text/calendar')) {
-				$mimePart->setType('text/calendar');
-				$mimePart->setContentTypeParameter('name', $contentType['name'] ?? 'calendar.ics');
-			} else {
-				$mimePart->setType($contentType->value_single);
-				$mimePart->setContentTypeParameter('name', $contentType['name'] ?? null);
+			$mimePart->setType($contentType->value_single);
+			foreach ($contentType->params as $label => $data) {
+				$mimePart->setContentTypeParameter($label, $data);
+			}
+			if ($mimePart->getType() === 'text/calendar' && !isset($contentType['name'])) {
+				$mimePart->setContentTypeParameter('name', 'calendar.ics');
 			}
 		}
 
@@ -897,7 +897,7 @@ class MessageMapper {
 
 			/** @var Horde_Mime_Part $part */
 			foreach ($structure->partIterator() as $part) {
-				if ($part->isAttachment()) {
+				if (ImapMessageFetcher::isVisibleAttachment($part)) {
 					$hasAttachments = true;
 				}
 

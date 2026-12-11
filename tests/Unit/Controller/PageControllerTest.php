@@ -11,6 +11,7 @@ declare(strict_types=1);
 namespace OCA\Mail\Tests\Unit\Controller;
 
 use ChristophWurst\Nextcloud\Testing\TestCase;
+use Horde_Imap_Client_Exception;
 use OCA\Mail\Account;
 use OCA\Mail\AppInfo\Application;
 use OCA\Mail\ConfigLexicon;
@@ -18,6 +19,9 @@ use OCA\Mail\Contracts\IUserPreferences;
 use OCA\Mail\Controller\PageController;
 use OCA\Mail\Db\Mailbox;
 use OCA\Mail\Db\TagMapper;
+use OCA\Mail\Exception\CouldNotConnectException;
+use OCA\Mail\Exception\ServiceException;
+use OCA\Mail\Integration\MicrosoftIntegration;
 use OCA\Mail\Service\AccountService;
 use OCA\Mail\Service\AiIntegrations\AiIntegrationsService;
 use OCA\Mail\Service\AliasesService;
@@ -122,6 +126,8 @@ class PageControllerTest extends TestCase {
 	private ContextChatSettingsService $contextChatSettingsService;
 
 	private ClassificationSettingsService|MockObject $classificationSettingsService;
+
+	private MicrosoftIntegration&MockObject $microsoftIntegration;
 	protected function setUp(): void {
 		parent::setUp();
 
@@ -154,6 +160,7 @@ class PageControllerTest extends TestCase {
 		$this->contextChatSettingsService->method('isIndexingEnabled')->willReturn(true);
 
 		$this->classificationSettingsService = $this->createMock(ClassificationSettingsService::class);
+		$this->microsoftIntegration = $this->createMock(MicrosoftIntegration::class);
 		$this->controller = new PageController(
 			$this->appName,
 			$this->request,
@@ -180,7 +187,8 @@ class PageControllerTest extends TestCase {
 			$this->appManager,
 			$this->contextChatSettingsService,
 			$this->classificationSettingsService,
-			$this->appConfig
+			$this->appConfig,
+			$this->microsoftIntegration
 		);
 	}
 
@@ -298,17 +306,15 @@ class PageControllerTest extends TestCase {
 				'1.2.3',
 				'cron',
 			);
-		$this->appConfig->expects($this->exactly(5))
+		$this->appConfig->expects($this->exactly(4))
 			->method('getValueString')
 			->withConsecutive(
 				[Application::APP_ID, ConfigLexicon::LAYOUT_MESSAGE_VIEW, 'threaded'],
 				[Application::APP_ID, ConfigLexicon::GOOGLE_OAUTH_CLIENT_ID],
 				[Application::APP_ID, ConfigLexicon::MICROSOFT_OAUTH_CLIENT_ID],
-				[Application::APP_ID, ConfigLexicon::MICROSOFT_OAUTH_TENANT_ID, 'common'],
 				[Application::APP_ID, ConfigLexicon::COMPOSER_IMAGE_DOMAINS],
 			)->willReturnOnConsecutiveCalls(
 				'threaded',
-				'',
 				'',
 				'',
 				// Only plain host names are allowed, no scheme, path or wildcard
@@ -417,6 +423,84 @@ class PageControllerTest extends TestCase {
 		$response = $this->controller->index();
 
 		$this->assertEquals($expected, $response);
+	}
+
+	public function testIndexProvidesMicrosoftOauthUrlWithTenantFromIntegration(): void {
+		$states = [];
+		$user = $this->createMock(IUser::class);
+		$user->method('getUID')->willReturn($this->userId);
+		$this->userSession->method('getUser')->willReturn($user);
+		$this->preferences->method('getPreference')
+			->willReturnCallback(static fn (string $userId, string $key, $default = null) => $default);
+		$this->config->method('getSystemValue')
+			->willReturnCallback(static fn (string $key, $default = '') => $default);
+		$this->config->method('getAppValue')
+			->willReturnCallback(static fn (string $app, string $key, string $default = ''): string => $default);
+		$this->appConfig->method('getValueString')
+			->willReturnCallback(static fn (string $app, string $key, string $default = ''): string => match ($key) {
+				ConfigLexicon::MICROSOFT_OAUTH_CLIENT_ID => 'client-id',
+				default => $default,
+			});
+		$this->microsoftIntegration->expects($this->once())
+			->method('getTenantId')
+			->willReturn('my-tenant');
+		$this->initialState->method('provideInitialState')
+			->willReturnCallback(static function (string $key, $data) use (&$states): void {
+				$states[$key] = $data;
+			});
+
+		$this->controller->index();
+
+		$url = $states['microsoft-oauth-url'] ?? null;
+		$this->assertIsString($url);
+		$this->assertStringStartsWith('https://login.microsoftonline.com/my-tenant/oauth2/v2.0/authorize?', $url);
+		$this->assertStringContainsString('client_id=client-id', $url);
+	}
+
+	public function testIndexNamesWhyAnAccountCannotConnect(): void {
+		$refused = $this->createAccount(1);
+		$failed = $this->createAccount(2);
+		$unreachable = $this->createAccount(3);
+		$this->accountService->method('findByUserId')->willReturn([$refused, $failed]);
+		$this->accountService->method('findDelegatedAccounts')->willReturn([$unreachable]);
+		$this->mailManager->method('getMailboxes')
+			->willReturnCallback(static fn (Account $account) => throw match ($account) {
+				$refused => self::couldNotConnect(Horde_Imap_Client_Exception::LOGIN_AUTHENTICATIONFAILED),
+				$failed => new ServiceException('IMAP error synchronizing account 2'),
+				$unreachable => self::couldNotConnect(Horde_Imap_Client_Exception::SERVER_CONNECT),
+			});
+		$user = $this->createMock(IUser::class);
+		$user->method('getUID')->willReturn($this->userId);
+		$this->userSession->method('getUser')->willReturn($user);
+		$this->preferences->method('getPreference')->willReturnArgument(2);
+		$initialState = [];
+		$this->initialState->method('provideInitialState')
+			->willReturnCallback(static function (string $key, mixed $data) use (&$initialState): void {
+				$initialState[$key] = $data;
+			});
+
+		$this->controller->index();
+
+		$accounts = array_column($initialState['accounts'], null, 'accountId');
+		$this->assertTrue($accounts[1]['error']);
+		$this->assertSame('AUTHENTICATION_WRONG_PASSWORD', $accounts[1]['errorReason']);
+		$this->assertTrue($accounts[2]['error']);
+		$this->assertArrayNotHasKey('errorReason', $accounts[2]);
+		$this->assertTrue($accounts[3]['error']);
+		$this->assertSame('CONNECTION_ERROR', $accounts[3]['errorReason']);
+	}
+
+	private function createAccount(int $id): Account&MockObject {
+		$account = $this->createMock(Account::class);
+		$account->method('getId')->willReturn($id);
+		$account->method('getUserId')->willReturn($this->userId);
+		$account->method('jsonSerialize')->willReturn(['accountId' => $id]);
+		return $account;
+	}
+
+	private static function couldNotConnect(int $code): CouldNotConnectException {
+		$message = $code === Horde_Imap_Client_Exception::LOGIN_AUTHENTICATIONFAILED ? 'Authentication failed.' : 'Connection failed.';
+		return new CouldNotConnectException(new Horde_Imap_Client_Exception($message, $code), 'IMAP', 'imap.mail.test', 993);
 	}
 
 	public function testComposeSimple() {
