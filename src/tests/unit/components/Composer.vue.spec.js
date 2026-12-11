@@ -92,6 +92,69 @@ describe('Composer', () => {
 		expect(composerData.inReplyToMessageId).toEqual('abc123')
 	})
 
+	it('starts with the alias given for a reply', () => {
+		const alias = { id: 21, alias: 'work@example.com', name: 'Work', signature: 'Work signature', smimeCertificateId: 31 }
+		const view = shallowMount(Composer, {
+			propsData: {
+				fromAccount: 456,
+				fromAlias: alias.id,
+				isFirstOpen: true,
+				accounts: [{
+					id: 456,
+					emailAddress: 'other@example.com',
+					name: 'Other',
+					editorMode: 'plaintext',
+					connectionStatus: true,
+					aliases: [alias],
+				}],
+			},
+			mocks: {
+				$route,
+			},
+			store,
+			localVue,
+		})
+
+		const data = view.vm.getMessageData()
+
+		expect(data).toMatchObject({ accountId: 456, aliasId: 21 })
+		expect(view.vm.selectedAlias).toMatchObject({
+			emailAddress: alias.alias,
+			signature: alias.signature,
+			smimeCertificateId: alias.smimeCertificateId,
+		})
+	})
+
+	it('clears the alias when the primary address is picked instead', () => {
+		const view = shallowMount(Composer, {
+			propsData: {
+				fromAccount: 456,
+				fromAlias: 21,
+				isFirstOpen: true,
+				accounts: [{
+					id: 456,
+					emailAddress: 'account@example.com',
+					name: 'Account',
+					editorMode: 'plaintext',
+					connectionStatus: true,
+					aliases: [{ id: 21, alias: 'work@example.com', name: 'Work' }],
+				}],
+			},
+			mocks: {
+				$route,
+			},
+			store,
+			localVue,
+		})
+		const primary = view.vm.aliases.find((identity) => identity.id === 456 && identity.aliasId === null)
+		view.vm.$refs.editor = { editorExecute: vi.fn() }
+
+		view.vm.onAliasChange(primary)
+
+		expect(view.emitted('update:from-account').at(-1)).toEqual([456])
+		expect(view.emitted('update:from-alias').at(-1)).toEqual([null])
+	})
+
 	it('disabled the send button', () => {
 		const view = shallowMount(Composer, {
 			propsData: {
