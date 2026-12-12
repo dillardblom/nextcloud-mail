@@ -71,15 +71,15 @@ class AddressTest extends TestCase {
 
 	public static function invalidUtf8LabelProvider(): array {
 		return [
-			'Windows-1252 name' => ["No\xebl Caf\xe9", 'Noël Café'],
-			'bytes that are no UTF-8 at all' => ["Ren\xC1\xBE Dupont", 'RenÁ¾ Dupont'],
+			'bytes that are no UTF-8 at all' => ["Ren\xC1\xBE Dupont", 'Ren?? Dupont'],
+			'one stray byte in UTF-8' => ["Grüße \x80 Team", 'Grüße ? Team'],
 		];
 	}
 
 	/**
 	 * @dataProvider invalidUtf8LabelProvider
 	 */
-	public function testGetLabelConvertsInvalidUtf8(string $raw, string $expected): void {
+	public function testGetLabelReplacesInvalidUtf8(string $raw, string $expected): void {
 		$address = Address::fromRaw($raw, 'sender@domain.tld');
 
 		$label = $address->getLabel();

@@ -12,8 +12,7 @@ namespace OCA\Mail;
 use Horde_Mail_Rfc822_Address;
 use JsonSerializable;
 use ReturnTypeWillChange;
-use function mb_check_encoding;
-use function mb_convert_encoding;
+use function mb_scrub;
 
 /**
  * @psalm-immutable
@@ -52,11 +51,7 @@ class Address implements JsonSerializable {
 			return $this->getEmail();
 		}
 		$personal = trim(explode('<', $personal)[0]); // Remove the email part if present
-		if (mb_check_encoding($personal, 'UTF-8')) {
-			return $personal;
-		}
-		// Raw 8-bit names without a declared charset are usually Windows-1252, as on insert
-		return mb_convert_encoding($personal, 'UTF-8', 'Windows-1252');
+		return mb_scrub($personal, 'UTF-8');
 	}
 
 	/**

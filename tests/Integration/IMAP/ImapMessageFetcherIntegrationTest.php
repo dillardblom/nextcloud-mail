@@ -440,7 +440,7 @@ class ImapMessageFetcherIntegrationTest extends TestCase {
 		$dbMessage = $message->toDbMessage(1, $this->account);
 
 		$this->assertNotFalse(json_encode($message->jsonSerialize()));
-		$this->assertSame('RenÁ¾', $message->getFrom()->first()?->getLabel());
+		$this->assertSame('Ren??', $message->getFrom()->first()?->getLabel());
 		$this->assertSame('<id??@imap.localhost>', $dbMessage->getMessageId());
 		$this->assertSame('<parent??@imap.localhost>', $dbMessage->getInReplyTo());
 		$this->assertSame('["<root??@imap.localhost>"]', $dbMessage->getReferences());
